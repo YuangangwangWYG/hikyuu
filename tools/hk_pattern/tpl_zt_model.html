@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>涨停上涨概率模型 · 评估报告</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1160px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid (--line);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th.num,td.num{text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);}
+  .bar{background:#eef1f6;border-radius:3px;height:11px;overflow:hidden;}
+  .bar span{display:block;height:100%;background:linear-gradient(90deg,#4c8dff,#1f6feb);}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  .p-hi{color:var(--up);font-weight:600;} .p-mid{color:#b26a00;} .p-lo{color:var(--sub);}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>涨停「上涨概率」模型 · 评估报告</h1>
+<div class="meta">样本：{{SAMPLE}} 个 A 股涨停事件（2016-01 ~ 2026-11，沪深主板+创业板，剔除 ST/退市）·
+  特征：{{FEATN}} 个（形态 / 量能 / 位置 / 均线 / 波动 / 大盘 / 市场情绪 / 相对强弱）·
+  时序切分：训练 2016-2021，测试 2022-2026 · 最佳模型：{{BEST}}</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">样本外 AUC</div><div class="v">{{AUC}}</div><div class="s">测试集 2022-2026</div></div>
+  <div class="kpi"><div class="l">TOP10% 组合收益</div><div class="v pos">{{TOP_RET}}</div><div class="s">胜率 {{TOP_WIN}} · 基准 {{BASE_RET}}</div></div>
+  <div class="kpi"><div class="l">超额（TOP10% − 全买）</div><div class="v pos">{{EXCESS}}</div><div class="s">t={{T_VAL}} · 95%CI [{{CI_LO}}, {{CI_HI}}]</div></div>
+  <div class="kpi"><div class="l">BOTTOM10% 收益</div><div class="v neg">{{BOT_RET}}</div><div class="s">可作为规避条件</div></div>
+</div>
+
+<section>
+  <h2>一、模型与基准对比（测试集 2022-2026）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>模型</th><th class="num">AUC</th><th class="num">LogLoss</th><th class="num">Brier</th>
+      <th class="num">基准胜率</th><th class="num">TOP10%收益</th></tr>
+    {{MROWS}}
+  </table>
+  </div>
+  <div class="callout note">
+    <b>朴素基准</b>：D1 开盘买入全部涨停股，胜率 {{BASEWIN}}、均值收益 {{BASE_RET}}。
+    模型把 TOP10% 的胜率提到 {{TOP_WIN}}、收益 {{TOP_RET}}，
+    BOTTOM10% 降到 {{BOT_RET}}。<b>AUC 0.57 意味着「排序能力」有效但不强</b>——
+    它能把好坏分开，但很难在某个时点高置信度地选中赢家。
+  </div>
+</section>
+
+<section>
+  <h2>二、概率分档：预测概率 vs 实际胜率</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>分档（由低到高）</th><th class="num">样本</th><th class="num">预测概率</th>
+      <th class="num">实际胜率</th><th class="num">均值收益</th><th class="num">中位收益</th></tr>
+    {{BROWS}}
+  </table>
+  </div>
+  <div class="callout key">
+    概率校准良好：预测 0.40–0.45 的档实际胜率 41%，预测 0.50–0.55 的档实际胜率 54%。
+    <b>分档单调性成立</b>（分档1 的中位收益 −3.7% → 分档5 的 +0.1%），
+    说明模型输出的概率可用于排序决策。<b>但注意：即使最高档的实际胜率也只有 50% 左右</b>，
+    且收益分布右偏——<b>少数大牛股贡献了大部分收益</b>，中位数远低于均值。
+    <b>这意味着模型的真实用途是「排除」而非「选择」</b>：避开底部 30% 的样本，比追逐顶部 10% 更可靠。
+  </div>
+</section>
+
+<section>
+  <h2>三、概率校准（测试集）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>预测概率区间</th><th class="num">样本</th><th class="num">平均预测</th><th class="num">实际胜率</th></tr>
+    {{CROWS}}
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>四、特征重要性（RandomForest）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>因子组</th><th>特征</th><th style="width:45%">相对重要度</th><th class="num">数值</th></tr>
+    {{FIROWS}}
+  </table>
+  </div>
+  <div class="callout note">
+    <b>重要发现</b>：单个个股的形态特征（涨跌幅、封单、量比）贡献有限，
+    <b>真正重要的是「市场环境」类特征</b>——大盘 5 日动量（mkt_mom5）、
+    20 日动量（mkt_mom20）、大盘偏离 MA20、以及「昨日涨停股今日平均涨幅」（赚钱效应，mkt_prev_zt_ret）。
+    <b>换句话说：涨停能不能延续，主要取决于当天整个市场的情绪，而不是这只股票本身长什么样。</b>
+  </div>
+</section>
+
+<section>
+  <h2>五、单因子分位收益（训练集）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>特征</th><th class="num">最低五分位</th><th class="num">最高五分位</th><th class="num">价差</th></tr>
+    {{SFROWS}}
+  </table>
+  </div>
+  <p class="small">每行是该特征在训练集内按五分位分组后的「D1 开盘买持 3 日」平均收益。</p>
+</section>
+
+<section>
+  <h2>六、样本外逐年表现（用当年之前全部数据训练）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>年份</th><th class="num">样本</th><th class="num">AUC</th><th class="num">基准胜率</th>
+      <th class="num">TOP10%收益</th><th class="num">BOTTOM10%收益</th><th class="num">全样本收益</th></tr>
+    {{YROWS}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>模型在每一个样本外年份都有效</b>：2022 AUC 0.586、2023 0.571、2024 0.630、2025 0.555、2026 0.544，
+    TOP10% 组合每年都是正超额（+0.93% ~ +5.72%），且每年都跑赢全样本。
+    <b>但 2025–2026 的边际效果在收窄</b>（AUC 0.55 左右），与前面「低位因子在 2025 年后失效」的发现一致：
+    市场结构变了，早期有效的形态规律正在失效。
+  </div>
+</section>
+
+<section>
+  <h2>七、持有期与交易成本</h2>
+  <div class="two">
+    <div>
+      <h3>不同持有期（TOP10% 组合）</h3>
+      <table>
+        <tr><th>持有</th><th class="num">AUC</th><th class="num">基准胜率</th><th class="num">基准收益</th>
+          <th class="num">TOP10%</th><th class="num">BOTTOM10%</th></tr>
+        {{HROWS}}
+      </table>
+    </div>
+    <div>
+      <h3>交易成本敏感性（持 3 日）</h3>
+      <table>
+        <tr><th class="num">成本</th><th class="num">毛收益</th><th class="num">净收益</th>
+          <th class="num">95%CI</th><th class="num">胜率</th></tr>
+        {{COROWS}}
+      </table>
+      <p class="small">0.06% = 双边万 3 手续费；0.16% / 0.26% = 再加 0.1% / 0.2% 滑点。</p>
+    </div>
+  </div>
+  <div class="callout key">
+    <b>成本可承受</b>：即使按 0.46% 的总成本（双边手续费 + 0.4% 滑点），
+    TOP10% 组合净收益仍有 +1.52%，显著为正。
+    <b>持有期上，10 日的表现最好</b>（AUC 0.5895、TOP10% +2.82%），
+    5 日次之；1 日最弱——说明选出的标的短期波动大，需要时间兑现。
+  </div>
+</section>
+
+<section>
+  <h2>八、稳健性与特征消融</h2>
+  <div class="two">
+    <div>
+      <h3>稳健性检验</h3>
+      <table>
+        <tr><th>情形</th><th class="num">样本</th><th class="num">AUC</th><th class="num">TOP10%胜率</th>
+          <th class="num">TOP10%收益</th></tr>
+        {{ROBROWS}}
+      </table>
+    </div>
+    <div>
+      <h3>特征消融</h3>
+      <table>
+        <tr><th>特征集</th><th class="num">样本</th><th class="num">AUC</th>
+          <th class="num">基准收益</th><th class="num">TOP10%收益</th></tr>
+        {{ABROWS}}
+      </table>
+    </div>
+  </div>
+  <div class="callout note">
+    <b>消融结论</b>：去掉情绪因子 AUC 从 0.5686 → 0.5641（几乎无影响），
+    去掉大盘因子 → 0.5735（略升！）。单看任一因子组都不行（仅位置均线 0.5535、仅大盘 0.5304、仅情绪 0.5266），
+    <b>但全部组合起来最好</b>——说明模型学到的是多因子的交互，单独用任何一组都会丢失信息。
+  </div>
+</section>
+
+<section>
+  <h2>九、当前涨停池评分</h2>
+  <p class="small">对 {{SCOREN}} 只当前涨停标的（11-23 盘中 + 11-20 收盘）计算上涨概率，
+  特征基准日为信号日前一交易日收盘（即无前视）。「历史分位」为该概率在 93,150 个历史样本中的分位。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>代码</th><th>名称</th><th>连板</th><th class="num">上涨概率</th><th class="num">历史分位</th>
+      <th class="num">偏离MA20</th><th class="num">20日位置</th><th class="num">前期20日涨幅</th><th>题材</th></tr>
+    {{SROWS}}
+  </table>
+  </div>
+  <div class="callout risk">
+    <b>使用注意</b>：① 模型的绝对胜率上限只有 ~55%，<b>它不能告诉你「买哪只」，只能告诉你「避开哪些」</b>；
+    ② 高分股普遍是「深度低位 + 20 日新低」的超跌反弹标的，波动极大，需严格止损；
+    ③ 当前市场处于情绪高位（赚钱效应为正、涨停家数较多），历史规律在此时容易失效；
+    ④ 模型未纳入资金流与题材热度因子（数据源不稳定），实际使用时建议叠加此前开发的手动筛选结果。
+  </div>
+</section>
+
+<section>
+  <h2>十、方法论与局限</h2>
+  <ul>
+    <li><b>严格时序</b>：所有特征只用 D0 收盘已知信息；D1 开盘买入（符合 T+1）；无未来函数。</li>
+    <li><b>样本外验证</b>：训练 2016-2021 / 测试 2022-2026，另有分年滚动验证与自助法置信区间。</li>
+    <li><b>已剔除的数据问题</b>：ST/退市股、北交所（涨跌停制度不同导致收益失真）、停牌股。</li>
+    <li><b>未纳入的因素</b>：资金流（东财接口限流严重，无法稳定回溯历史）、题材/概念热度、
+      流通市值（本地数据无历史市值）、龙虎榜、机构席位。</li>
+    <li><b>已知缺陷</b>：样本中含多次妖股行情，收益分布右偏严重，均值收益被少数极端值拉高；
+      实盘需按成本折算后再决策。</li>
+    <li>历史统计与模型输出均<b>不构成投资建议</b>。</li>
+  </ul>
+</section>
+
+<footer>hikyuu 本地日线 + RandomForest · 生成于 2026-11-23 · 配套数据：limitup_model_score_20261123.csv</footer>
+</div>
+</body>
+</html>

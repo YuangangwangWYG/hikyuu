@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>华能蒙电 600863 · 2026-11-19 走势解剖与后续推演</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;--warn:#b26a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1000px;margin:0 auto;padding:28px 20px 60px;}
+  header{margin-bottom:20px;}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:.5px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .tag{display:inline-block;background:#eaf1ff;color:var(--accent);border-radius:4px;
+       padding:1px 8px;font-size:12px;margin-left:8px;vertical-align:2px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:4px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:12px;margin-top:2px;}
+  .up{color:var(--up);} .down{color:var(--down);}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+          padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;}
+  th:first-child,td:first-child{text-align:left;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;}
+  tr:hover td{background:#fafcff;}
+  .neg{color:var(--down);} .pos{color:var(--up);}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  .chartbox{overflow-x:auto;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12px;color:var(--sub);}
+  .badge{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;}
+  .badge.b1{background:#fdecec;color:#c0392b;} .badge.b2{background:#eef7f1;color:#1a7f4b;}
+  @media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>华能蒙电（600863）今日走势解剖与后续推演<span class="tag">2026-11-19 · 午盘</span></h1>
+  <div class="meta">数据：腾讯行情分时（截至 11:30 午间休市）· 回测：hikyuu 本地日线 2015-01 ~ 2026-11-18 · 沪深主板</div>
+</header>
+
+<div class="grid">
+  <div class="kpi"><div class="l">午盘价</div><div class="v up">{{PRICE}}</div><div class="s">较昨收 {{CHG}}</div></div>
+  <div class="kpi"><div class="l">盘中最高</div><div class="v up">5.94</div><div class="s">09:41 触及涨停 +10.00%</div></div>
+  <div class="kpi"><div class="l">半日成交</div><div class="v">{{AMT}} 亿</div><div class="s">{{VOL}} 万手 · 昨全日 112.6 万手</div></div>
+  <div class="kpi"><div class="l">量比 / 换手</div><div class="v">6.45</div><div class="s">半日换手 3.87% · VWAP {{VWAP}}</div></div>
+</div>
+
+<section>
+  <h2>一、今天走成了什么样</h2>
+  <p>平开后 1 分钟直线拉升，<b>09:41 触及涨停 5.94 元</b>（媒体报道封单超 150 万手），
+  封板约 30 分钟；<b>{{LAST_LIM}} 炸板</b>，快速回落到 {{LOW_AFTER_T}} 的 {{LOW_AFTER}}（{{LOW_AFTER_PCT}}），
+  随后在 5.70 附近横盘，午盘收回 {{PRICE}}。半日成交量已是昨日全天的 2.43 倍，但收盘价 {{PRICE}} 低于全天均价 {{VWAP}}，
+  说明<b>上攻成本区在 5.81 附近，午盘价处于当日平均持仓成本之下</b>。</p>
+  <div class="chartbox">{{CHART}}</div>
+  <h3>关键时点</h3>
+  <table>
+    <tr><th>时间</th><th>价格</th><th>涨幅</th><th>说明</th></tr>
+    <tr><td>09:30</td><td>5.41</td><td class="pos">+0.19%</td><td>平开</td></tr>
+    <tr><td>09:31</td><td>5.66</td><td class="pos">+4.81%</td><td>一分钟直拉，量能同步放大</td></tr>
+    <tr><td>{{FIRST_LIM}}</td><td>5.94</td><td class="pos">+10.00%</td><td>触及涨停，封单 150 万手以上</td></tr>
+    <tr><td>{{LAST_LIM}}</td><td>5.94</td><td class="pos">+10.00%</td><td>封板结束，炸板</td></tr>
+    <tr><td>{{LOW_AFTER_T}}</td><td>{{LOW_AFTER}}</td><td class="pos">{{LOW_AFTER_PCT}}</td><td>炸板后最低点</td></tr>
+    <tr><td>11:30</td><td>{{PRICE}}</td><td class="pos">{{CHG}}</td><td>午盘收盘，低于 VWAP {{VWAP}}</td></tr>
+  </table>
+  <div class="callout note">
+    <b>为什么是它？</b> 消息面为国家能源局印发《关于加快推动流域水风光一体化发展的指导意见》，
+    绿电概念盘初活跃，华能蒙电率先涨停，华电辽能、黔源电力、京能电力等跟涨。
+    但同板块大票并未普涨——华能国际 −1.50%、华电国际 −1.50%、国电电力 −1.07%、中国核电 −0.81%。
+    因此这是<b>政策主题 + 个股龙头效应</b>驱动的结构性行情，而非电力板块整体行情。
+  </div>
+  <div class="callout note">
+    <b>位置感：</b> 该股 6 月 1 日曾冲到 7.67 元（当日成交 779 万手），随后一路回落至 7 月 8 日 4.07 元，
+    近三个月在 4.97~5.50 区间震荡。今日最高 5.94 恰好顶到 <b>6 月 5 日收盘 5.95</b> 一带的套牢区，
+    炸板并非偶然。当前价距年内高点仍低约 25%。
+  </div>
+</section>
+
+<section>
+  <h2>二、把今天的形态拿去做全市场回测</h2>
+  <p class="small">信号定义（全部只用信号日收盘可知的信息）：当日涨幅 ≥5%、成交量 ≥ 前 5 日均量的 2 倍、
+  收盘同时创 20 日与 60 日新高、盘中触及涨停。<b>最早买入为次日（D1）开盘</b>，持有到 D1+H 收盘，
+  符合 A 股 T+1。样本：2015-01 ~ 2026-11-18，沪深主板（剔除 ST/退），共 28,224 个「放量突破 + 触板」样本，
+  其中炸板 10,137 个。</p>
+  <table>
+    <tr>
+      <th>场景</th><th>样本</th><th>次日跳空</th><th>跳空>0</th><th>持1日</th><th>1日胜率</th>
+      <th>持3日</th><th>持5日</th><th>持10日</th><th>10日胜率</th><th>10日 &gt;+5% / &lt;−5%</th>
+    </tr>
+    {{ROWS}}
+  </table>
+  <div class="callout key">
+    <b>回测结论：</b>这类「放量突破 + 触板」形态<b>没有正向追涨优势</b>。
+    次日大概率低开（2025–2026 年炸板样本中仅约 25% 高开，跳空中位数 −0.9%），
+    次日开盘买入后 1 日、3 日、10 日的<b>中位数都是负的</b>；持有 10 日跌超 5% 的概率（约 34%）显著高于涨超 5%（约 24%）。
+    若当天收盘封住涨停，次日跳空更高（均值 +1.41%），但 10 日胜率反而只有 33.2%，中位数 −5.1%——<b>封板也难改高开低走</b>。
+  </div>
+</section>
+
+<section>
+  <h2>三、它自己的历史怎么说</h2>
+  <div class="two">
+    <div>
+      <h3>单日涨幅 ≥5%（167 次）</h3>
+      <table>
+        <tr><th>持有</th><th>均值</th><th>中位</th><th>胜率</th></tr>
+        <tr><td>1 日</td><td class="pos">+0.15%</td><td>0.00%</td><td>47.3%</td></tr>
+        <tr><td>5 日</td><td class="pos">+0.21%</td><td>−0.18%</td><td>49.1%</td></tr>
+        <tr><td>10 日</td><td class="pos">+0.14%</td><td>+0.77%</td><td>54.5%</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>盘中触及涨停（99 次，封板 38 次）</h3>
+      <table>
+        <tr><th>持有</th><th>均值</th><th>中位</th><th>胜率</th></tr>
+        <tr><td>1 日</td><td class="neg">−0.74%</td><td>−1.22%</td><td>40.4%</td></tr>
+        <tr><td>5 日</td><td class="neg">−0.23%</td><td>−0.99%</td><td>42.4%</td></tr>
+        <tr><td>10 日</td><td class="neg">−0.32%</td><td>+0.21%</td><td>50.5%</td></tr>
+      </table>
+    </div>
+  </div>
+  <p>它是一只低波动的国资电力股，日常涨跌温和，所以「单日涨 5%」本身不构成持续动量；触板后次日平均小幅回落。
+  2026 年的几次触板结果高度两极化：5 月连续封板后 10 日曾 +30%，而 5 月末至 6 月初在 7 元上方触板后 10 日 −20%~−26%。
+  <b>决定后续的不是「触板」本身，而是它处在主升段还是顶部区</b>——今天的位置是三个月箱体上沿，更接近后者而非 5 月的启动点。</p>
+</section>
+
+<section>
+  <h2>四、技术位</h2>
+  <table>
+    <tr><th>类型</th><th>价位</th><th>依据</th></tr>
+    <tr><td>压力 1</td><td>5.94–5.95</td><td>今日涨停价 / 6 月 5 日收盘，套牢盘密集</td></tr>
+    <tr><td>压力 2</td><td>6.02–6.11</td><td>5 月 26 日高点 6.02 / 6 月 8 日高点 6.11</td></tr>
+    <tr><td>压力 3</td><td>6.24</td><td>6 月中旬反弹高点区</td></tr>
+    <tr><td>支撑 1</td><td>5.62</td><td>昨日（11-18）放量长上影的高点</td></tr>
+    <tr><td>支撑 2</td><td>5.50</td><td>近 60 日箱体上沿 / 突破颈线</td></tr>
+    <tr><td>支撑 3</td><td>5.40 / 5.32–5.36</td><td>昨收 / MA5 5.36、MA10 5.32</td></tr>
+    <tr><td>支撑 4</td><td>5.24 / 4.97</td><td>MA20 / MA60，中期趋势线</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>五、后续推演（概率来自上述回测，不是预测）</h2>
+  <h3>明日（11-20）</h3>
+  <ul>
+    <li><b>低开概率约 75%</b>，跳空中位数 −0.9%~−1.0%，对应开盘约 5.68–5.72；</li>
+    <li>若今日收在 +5%~+7%（当前 {{CHG}} 附近）：次日收盘上涨概率 43.6%，均值 +0.04%，中位 −0.69%；</li>
+    <li>若午后回封、收在 +7%~+9.5%：次日上涨概率 46.5%，均值 +0.26%；</li>
+    <li>若最终封住涨停：次日高开概率升至 56%，但 10 日胜率仅 33%，中位 −5.1%。</li>
+  </ul>
+  <h3>3 ~ 10 个交易日</h3>
+  <ul>
+    <li>3 日内跌超 5% 的概率约 23%~26%，涨超 5% 约 16%；</li>
+    <li>10 日收益中位数 −1.7%~−2.3%，对应 5.64–5.67；10 日跌超 5% 概率 34%、涨超 5% 概率 24%；</li>
+    <li>更常见的路径是：<b>冲高 → 回踩 5.50–5.62 确认突破 → 再决定方向</b>；直接连续放量上攻属于少数情形。</li>
+  </ul>
+  <div class="callout key">
+    <b>基准情景（约六成）：</b>明日低开震荡，日内区间 5.60–5.82；随后 3–5 日回踩 5.50 附近，
+    10 日中枢落在 5.5–5.6（较午盘 −2%~−3%）。<br/>
+    <b>偏强情景（约两成半）：</b>绿电主题继续发酵、午后回封且明日高开站稳 5.94，则看向 6.00–6.11；
+    但统计上这种走势的 10 日胜率并不高，属于短线脉冲。<br/>
+    <b>偏弱情景（约一成半）：</b>跌破 5.50，则回到 5.32–5.40（MA5/10 与昨收），10 日可能触及 −8%（样本 25 分位）。
+  </div>
+</section>
+
+<section>
+  <h2>六、操作参考与风险</h2>
+  <ul>
+    <li><b>未持有：不追。</b>该形态在 1.6 万个样本上的期望为负，追高的赔率不划算；等回踩 5.50 且缩量止跌再评估。</li>
+    <li><b>持有：</b>5.94–6.00 一带减仓；跌破 5.50（突破颈线）视为形态失败，离场；5.40 为最后防线。</li>
+    <li><b>若做超短：</b>只在明日低开后快速回补、重新放量站上 5.81（今日 VWAP）时参与，止损设 5.64（今日炸板低点）。</li>
+    <li>政策主题的持续性取决于后续细则与板块跟随度；若明日同板块无一只涨停助攻，龙头溢价会快速消退。</li>
+  </ul>
+  <div class="callout risk">
+    <b>局限：</b>① 今日仅上午数据，午后若回封，形态与结论会改变；② 回测是全市场平均，主题龙头这一小类样本不足，
+    无法单独量化「政策首日龙头」的溢价；③ 价格为不复权口径；④ 历史统计不构成投资建议。
+  </div>
+</section>
+
+<footer>hikyuu 本地日线回测 · 生成于 2026-11-19 · 配套数据见 huaneng_600863_20261119_stats.csv</footer>
+</div>
+</body>
+</html>

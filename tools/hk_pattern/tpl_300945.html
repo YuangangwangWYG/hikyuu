@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>曼卡龙 300945 · 2026-11-23 走势回测与上涨概率</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;--warn:#b26a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th.num,td.num{text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);} .warn{color:var(--warn);}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>曼卡龙（300945）· 今日走势回测与上涨概率</h1>
+<div class="meta">2026-11-23 收盘 · 数据：新浪日线 / 腾讯分时 / 新浪资金流 · 回测：全市场 109,451 个触板样本 + 该股自身 15 次历史 ·
+  模型：涨停上涨概率模型（训练 2016-2021，测试 2022-2026，AUC 0.569）</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">收盘</div><div class="v pos">{{CLOSE}}</div><div class="s">{{CHG}} · 开{{OPEN}} 最高{{HIGH}} 最低{{LOW}}</div></div>
+  <div class="kpi"><div class="l">模型上涨概率</div><div class="v warn">{{PROB}}</div><div class="s">历史分位 {{PCT}} 分位</div></div>
+  <div class="kpi"><div class="l">同型样本 3 日胜率</div><div class="v pos">{{NEAR_WIN}}</div><div class="s">收益均值 {{NEAR_3}} · 中位 +2.30%</div></div>
+  <div class="kpi"><div class="l">主力资金</div><div class="v pos">{{FF_TODAY}}</div><div class="s">净占比 {{FF_TODAY_P}} · 超大单 {{FF_XL}}</div></div>
+</div>
+
+<section>
+  <h2>一、今天走成了什么样</h2>
+  <p>低开 <b>{{OPEN}}</b>（较昨收 {{PREV}} 低开 1.8%），上午一路下探至 <b>{{LOW}}</b>（−3.0%），
+  午后 13:29 起急速拉升，<b>14:11 触及 20cm 涨停 {{LIMIT}}</b>，在板上停留约 10 分钟，
+  尾盘开板回落，收于 <b>{{CLOSE}}</b>，<b>{{CHG}}</b>。</p>
+  <table>
+    <tr><th>指标</th><th class="num">数值</th><th>含义</th></tr>
+    <tr><td>振幅</td><td class="num">{{AMP}}</td><td>日内从 −3.0% 到 +20.0%，振幅极大</td></tr>
+    <tr><td>收盘位置</td><td class="num">{{CPOS}}</td><td>收在全天区间上沿（但非最高）</td></tr>
+    <tr><td>上影线</td><td class="num">{{UP_SHADOW}}</td><td>涨停后回落留下长上影，属「炸板」</td></tr>
+    <tr><td>量比(5日)</td><td class="num">{{VR5}}</td><td>放量约 3 倍，量比(实时) 6.23</td></tr>
+    <tr><td>换手率</td><td class="num">10.32%</td><td>流通市值仅 25.7 亿，小盘易拉易砸</td></tr>
+    <tr><td>近 10 日涨停数</td><td class="num">0</td><td><b>首板，无连板</b></td></tr>
+  </table>
+  <div class="callout note">
+    <b>题材</b>：黄金概念当日集体走强（湖南黄金、明牌珠宝、莱绅通灵同步涨停），
+    公司同时带元宇宙、NFT、培育钻石概念。<b>属行业性板块行情，不是个股独立事件</b>。
+  </div>
+  <div class="callout key">
+    <b>资金流给出了明确信号</b>：11-16 至 11-20 连续 4 个交易日主力<b>净流出</b>
+    （−474 万、+8 万、−487 万、−323 万、−764 万），今日<b>主力净流入 1.03 亿（占成交额 44.08%），超大单 +6,852 万</b>。
+    <b>从「连续出货」到「单日大幅净流入」，是资金态度的反转，但只有 1 天数据，需次日确认。</b>
+  </div>
+</section>
+
+<section>
+  <h2>二、位置：这是「超跌反弹」还是「高位接力」</h2>
+  <div class="two">
+    <div>
+      <h3>当前位置</h3>
+      <table>
+        <tr><th>指标</th><th class="num">今日(11-23)</th><th class="num">昨日前(11-20)</th></tr>
+        <tr><td>偏离 MA20</td><td class="num">{{DEV20}}</td><td class="num">{{DEV20_D1}}</td></tr>
+        <tr><td>20 日价格位置</td><td class="num">{{POS20}}</td><td class="num">{{POS20_D1}}</td></tr>
+        <tr><td>偏离 MA60</td><td class="num">{{DEV60}}</td><td class="num">—</td></tr>
+        <tr><td>前期 20 日涨幅</td><td class="num">{{PRE20}}</td><td class="num">—</td></tr>
+        <tr><td>前期 60 日涨幅</td><td class="num">{{PRE60}}</td><td class="num">—</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>近期走势（新浪日线）</h3>
+      <table>
+        <tr><th>日期</th><th class="num">收盘</th><th class="num">涨跌</th></tr>
+        <tr><td>11-11</td><td class="num">10.20</td><td class="num pos">+1.29%</td></tr>
+        <tr><td>11-12</td><td class="num">9.88</td><td class="num neg">−3.14%</td></tr>
+        <tr><td>11-13</td><td class="num">9.79</td><td class="num neg">−0.91%</td></tr>
+        <tr><td>11-16</td><td class="num">9.56</td><td class="num neg">−2.35%</td></tr>
+        <tr><td>11-17</td><td class="num">9.45</td><td class="num neg">−1.15%</td></tr>
+        <tr><td>11-18</td><td class="num">9.25</td><td class="num neg">−2.12%</td></tr>
+        <tr><td>11-19</td><td class="num">9.00</td><td class="num neg">−2.70%</td></tr>
+        <tr><td>11-20</td><td class="num">8.45</td><td class="num neg">−6.11%</td></tr>
+        <tr><td><b>11-23</b></td><td class="num"><b>9.81</b></td><td class="num pos"><b>+16.09%</b></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="callout key">
+    <b>关键结论：这是典型的「低位首板 + 深跌反包」。</b>
+    11-20 前 3 日累计下跌 13.6%（9.45 → 8.20），收盘价仍在 MA20 下方 13.4%，
+    20 日价格位置仅 0.5%（几乎在最低点）。今日一根大阳线从坑里拉起，但<b>收盘 9.81 仍只回到 MA20 附近（+0.81%）</b>。
+    <b>这是低位股，不是高位股</b>——与前面回测中「低位组 10 日 +6.12%、胜率 66%」的结论方向一致。
+  </div>
+</section>
+
+<section>
+  <h2>三、全市场同类形态回测</h2>
+  <p class="small">样本池：2016-01 ~ 2026-11 全市场 109,451 个「触板」事件（涨幅≥7%、盘中触及涨停）。
+  D1 开盘买入，持有至 D1+H 收盘。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>形态分组</th><th class="num">样本</th><th class="num">次日跳空</th><th class="num">高开占比</th>
+      <th class="num">持1日</th><th class="num">胜率</th><th class="num">持3日</th><th class="num">胜率</th>
+      <th class="num">持5日</th><th class="num">胜率</th><th class="num">持10日</th><th class="num">胜率</th></tr>
+    {{MKT_BT}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>最贴近今日的组：「炸板 + 前3日连跌>5% + 低位」</b>（n=222）：
+    次日跳空 −0.16%（仅 45% 高开），持 1 日 <b>+3.59%、胜率 68%</b>，
+    持 3 日 +6.34%、持 5 日 <b>+9.69%、胜率 78%</b>，持 10 日 <b>+14.34%、胜率 84%</b>。
+    路径是「先跌后涨、逐级走高」（相对涨停日收盘：+1.2 → +3.4 → +5.1 → +6.2 → +8.3 → …→ +12.8）。
+    <br/><b>反例警示</b>：若今日是<b>高位</b>的触板（偏离 MA20>15%），10 日是 −2.30%、胜率 34%。
+    <b>今天的低位属性是这只票最大的加分项。</b>
+  </div>
+</section>
+
+<section>
+  <h2>四、该股自身历史（15 次涨幅≥10%）</h2>
+  <div class="two">
+    <div>
+      <table>
+        <tr><th>口径</th><th class="num">1日</th><th class="num">3日</th><th class="num">5日</th><th class="num">10日</th></tr>
+        <tr><td>全部（{{OWN_N}} 次）</td>
+          <td class="num neg">{{OWN_1}}</td><td class="num neg">{{OWN_3}}</td>
+          <td class="num neg">{{OWN_5}}</td><td class="num neg">{{OWN_10}}</td></tr>
+        <tr><td>其中炸板（{{OWN_ZN}} 次）</td>
+          <td class="num pos">{{Z_1}}</td><td class="num neg">{{Z_3}}</td>
+          <td class="num neg">{{Z_5}}</td><td class="num neg">{{Z_10}}</td></tr>
+        <tr><td>2024 年后（{{OWN_24N}} 次）</td>
+          <td class="num neg">{{O24_1}}</td><td class="num neg">{{O24_3}}</td>
+          <td class="num neg">{{O24_5}}</td><td class="num neg">{{O24_10}}</td></tr>
+      </table>
+      <p class="small">数值为 D1 开盘买入后的平均收益。</p>
+    </div>
+    <div>
+      <h3>逐次明细</h3>
+      <div class="scroll">
+      <table>
+        <tr><th>日期</th><th class="num">涨幅</th><th>板型</th><th class="num">前3日</th>
+          <th class="num">偏离MA20</th><th class="num">3日</th><th class="num">5日</th><th class="num">10日</th></tr>
+        {{OWN_ROWS}}
+      </table>
+      </div>
+    </div>
+  </div>
+  <div class="callout risk">
+    <b>自身历史明显弱于全市场同类形态</b>：15 次涨幅≥10% 后，10 日平均 −4.41%、胜率仅 27%；
+    2024 年后 13 次样本，1 日平均 −3.57%、胜率 31%。
+    <b>唯一一次「炸板 + 低位」样本是 2024-02-08</b>（形态与今天几乎一致：涨 10.98%、偏离 MA20 −28.96%），
+    其后 5 日 <b>+22.66%</b>、10 日 <b>+18.73%</b>——<b>但这是 1 个样本，不能当作概率</b>。
+    <br/><b>该股的风险特征</b>：流通市值仅 25.7 亿，股价弹性大、波动剧烈；
+    历史上有 2 次单日 +20% 后 10 日 −20% 以上的记录（2026-01-28 的 −24.33%、2025-06-04 的 −22.20%）。
+  </div>
+</section>
+
+<section>
+  <h2>五、模型打分与市场环境</h2>
+  <div class="two">
+    <div>
+      <h3>模型输出</h3>
+      <table>
+        <tr><th>持有期</th><th class="num">同型样本胜率</th><th class="num">收益均值</th></tr>
+        <tr><td>1 日</td><td class="num">{{NEAR_1W}}</td><td class="num pos">{{NEAR_1}}</td></tr>
+        <tr><td>2 日</td><td class="num">61.3%</td><td class="num pos">+3.32%</td></tr>
+        <tr><td>3 日</td><td class="num">{{NEAR_3W}}</td><td class="num pos">{{NEAR_3}}</td></tr>
+        <tr><td>5 日</td><td class="num">{{NEAR_5W}}</td><td class="num pos">{{NEAR_5}}</td></tr>
+        <tr><td>10 日</td><td class="num">{{NEAR_10W}}</td><td class="num pos">{{NEAR_10}}</td></tr>
+      </table>
+      <p class="small">同型样本 = 全历史中模型打分最接近本股的 5%（n={{NEAR_N}}）。</p>
+    </div>
+    <div>
+      <h3>市场环境（模型的权重最高项）</h3>
+      <table>
+        <tr><th>指标</th><th class="num">11-20</th><th class="num">11-23</th></tr>
+        <tr><td>涨停家数</td><td class="num">{{M20_ZT}}</td><td class="num">{{M23_ZT}}</td></tr>
+        <tr><td>赚钱效应(昨涨停今表现)</td><td class="num neg">{{M20_ME}}</td><td class="num pos">{{M23_ME}}</td></tr>
+        <tr><td>大盘当日涨跌</td><td class="num neg">{{M20_RET}}</td><td class="num pos">{{M23_RET}}</td></tr>
+        <tr><td>大盘偏离 MA20</td><td class="num neg">{{M20_DEV}}</td><td class="num neg">—</td></tr>
+        <tr><td>最高连板</td><td class="num">4</td><td class="num">{{M23_H}}</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="callout key">
+    <b>市场环境是这次打分偏高的主因</b>：模型最重要的特征是「市场情绪」。
+    11-20 赚钱效应 −3.51%、大盘 −4.11%，是典型的恐慌盘；11-23 赚钱效应转为 <b>+7.72%</b>、
+    涨停家数从 25 家扩至 <b>115 家</b>，大盘 +2.01%。<b>今天是由恐慌到修复的切换日，
+    情绪因子给模型贡献了大部分分数</b>——这类「情绪反转日」历史上容易出现 1~2 天的持续性，但也很容易次日回吐。
+  </div>
+  <h3>模型用到的全部特征</h3>
+  <div class="two">
+    <table>{{FEATROWS}}</table>
+    <table>
+      <tr><th>特征</th><th class="num">值</th></tr>
+      <tr><td class="mono">chg</td><td class="num">16.09</td></tr>
+      <tr><td class="mono">amp</td><td class="num">22.96</td></tr>
+      <tr><td class="mono">seal / opened</td><td class="num">0 / 1</td></tr>
+      <tr><td class="mono">up_shadow</td><td class="num">3.91</td></tr>
+      <tr><td class="mono">cpos</td><td class="num">82.99</td></tr>
+      <tr><td class="mono">zt10 / zt20</td><td class="num">0 / 0</td></tr>
+      <tr><td class="mono">vr5 / vr20</td><td class="num">3.04 / 3.63</td></tr>
+      <tr><td class="mono">dev20 / dev60</td><td class="num">0.81 / −11.76</td></tr>
+      <tr><td class="mono">dev20_d1</td><td class="num">−13.43</td></tr>
+      <tr><td class="mono">pos20 / pos20_d1</td><td class="num">67.65 / 0.47</td></tr>
+      <tr><td class="mono">pre5 / pre10</td><td class="num">2.62 / −1.60</td></tr>
+      <tr><td class="mono">pre20 / pre60</td><td class="num">−5.58 / −22.88</td></tr>
+      <tr><td class="mono">ma_bull</td><td class="num">−3.71</td></tr>
+      <tr><td class="mono">ma20_slope</td><td class="num">−13.81</td></tr>
+      <tr><td class="mono">vol20</td><td class="num">423.15</td></tr>
+      <tr><td class="mono">rel5 / rel20</td><td class="num">2.83 / 0.43</td></tr>
+      <tr><td class="mono">list_years</td><td class="num">5</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>六、结论与操作参考</h2>
+  <div class="callout key">
+    <b>综合结论：上涨概率中等偏高，但风险收益比并不宽裕。</b><br/>
+    <b>支持上涨的因素</b>：① 低位首板（偏离 MA20 −13.4%、20 日位置 0.5%），历史同类组 5 日 +9.69%/胜率 78%；
+    ② 深跌反包，11-20 单日 −6.11% 已充分释放短期抛压；
+    ③ 主力资金从连续 4 日净流出转为单日净流入 1.03 亿（占比 44%）；
+    ④ 市场情绪由恐慌转修复（赚钱效应 −3.51% → +7.72%，涨停 25 → 115 家）；
+    ⑤ 模型打分 {{PROB_RAW}}，历史分位 {{PCT}} 分位。<br/>
+    <b>反对上涨的因素</b>：① 炸板收盘留下 3.9% 上影，涨停板未能守住；② 该股自身历史很差（15 次 10 日 −4.41%、胜率 27%）；
+    ③ 流通市值仅 25.7 亿，属于情绪资金主导的小盘股，退潮时流动性差；
+    ④ 板块行情依赖黄金概念持续，若明日板块熄火则无支撑。
+  </div>
+  <h3>关键价位</h3>
+  <ul>
+    <li><b>压力 1</b>：{{LIMIT}}（今日涨停价，也是最高价）</li>
+    <li><b>压力 2</b>：10.20~10.30（11-11 前高区 + 10 月初成交密集区）</li>
+    <li><b>支撑 1</b>：9.50~9.56（今日 VWAP 9.503 + 11-16 收盘）</li>
+    <li><b>支撑 2</b>：9.25（昨日涨停日收盘）</li>
+    <li><b>支撑 3</b>：8.45~8.60（昨日收盘 / 今日开盘），<b>跌破则今日形态完全失效</b></li>
+  </ul>
+  <h3>操作参考</h3>
+  <ul>
+    <li><b>未持有</b>：模型概率 52.9% 不足以支撑追高（模型自身最高档实际胜率也只有 55%）。
+      若要参与，等回踩 <b>9.50 附近不破且缩量</b>再看，止损设 <b>8.80</b>（今日低点下方）。</li>
+    <li><b>持有</b>：明日冲高至 10.14~10.30 可减仓一半；若高开低走跌破 <b>9.25</b>，减仓；
+      跌破 <b>8.45</b> 全部离场（今日深跌反包形态失效）。</li>
+    <li><b>持有期</b>：历史最优为 3~5 日；但需以 <b>9.25（昨日涨停日收盘）</b>为移动止盈参考，
+      跌破即走，不要按「涨停会连板」的思路死等。</li>
+    <li><b>观察指标</b>：① 明日能否守住 9.50（VWAP）；② 主力资金是否连续第二日净流入；
+      ③ 黄金概念板块能否继续有涨停个股助攻；④ 量比能否维持在 2 以上（缩量涨停=假突破）。</li>
+  </ul>
+  <div class="callout risk">
+    <b>局限</b>：① 今日为已收盘数据，形态判定确定；
+    ② 「炸板+低位」全市场样本仅 222 个，且集中在 2022-2024 年，2025 年后样本稀疏；
+    ③ 该股自身历史样本仅 15 次，统计噪声大；④ 模型未纳入资金流与题材热度因子（今日这两项均偏正面，
+    但未计入模型）；⑤ 创业板 20cm 波动极大，单日 ±15% 属常态。
+    以上为历史统计与模型输出，<b>不构成投资建议</b>。
+  </div>
+</section>
+
+<footer>hikyuu 本地日线 + 腾讯/新浪行情 · 生成于 2026-11-23</footer>
+</div>
+</body>
+</html>

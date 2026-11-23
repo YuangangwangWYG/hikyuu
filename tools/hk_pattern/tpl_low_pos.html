@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>低位因子筛选 · 2026-11-23</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1160px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th:nth-child(n+5),td:nth-child(n+5){text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .num{text-align:right;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);}
+  .ow{color:#7b5cff;font-weight:600;}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>低位因子筛选 · 当前标的</h1>
+<div class="meta">筛选规则：<b>D-1 收盘价仍在 MA20 下方</b>（盘中即可判定，无前视偏差）· 涨停池来源：同花顺 ·
+  日线：新浪/腾讯 · 回测：hikyuu 本地日线 2016-01~2026-11-18，96,083 个涨停事件</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">今日(11-23盘中)涨停池</div><div class="v">{{N23TOT}}</div><div class="s">其中低位 {{N23}} 只</div></div>
+  <div class="kpi"><div class="l">昨日(11-20)涨停池</div><div class="v">{{N20TOT}}</div><div class="s">其中低位 {{N20}} 只</div></div>
+  <div class="kpi"><div class="l">低位组全历史持10日</div><div class="v pos">{{LOW_10}}</div><div class="s">n={{LOW_N}} · 基准 {{BASE_10}}</div></div>
+  <div class="kpi"><div class="l">2026年低位组持10日</div><div class="v neg">{{LOW26_10}}</div><div class="s">基准 {{BASE26_10}}</div></div>
+</div>
+
+<section>
+  <h2>一、口径修正（重要）</h2>
+  <div class="callout risk">
+    上一份 11-19 报告用的因子是「<b>涨停当日(D0)收盘</b>破 MA20」——这要等收盘才知道，属<b>事后视角</b>，
+    实际不可执行。这次改用「<b>D-1（前一日）收盘</b>破 MA20」，盘中即可判定。
+    <b>修正后因子的效果大幅缩水</b>：全历史 10 日 {{LOW_10}}（仍略正），但 2025 后 {{LOW25_10}}、2026 年 {{LOW26_10}}，
+    已从「正期望」退化为「弱正/接近无效」。<b>高位组的负期望则始终稳定成立，可以直接用来排除。</b>
+  </div>
+</section>
+
+<section>
+  <h2>二、历史回测（含样本外）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>分组</th><th>训练2016-2021</th><th>测试2022-2026</th><th>2024后</th><th>2025后</th><th>2026年</th></tr>
+    {{ROBUST}}
+  </table>
+  </div>
+  <p class="small">各区间为「D1 开盘买入持 10 日」均值（胜率）。</p>
+  <div class="callout note">
+    <b>低位组路径</b>（相对涨停日收盘）：{{PATH_LOW}}<br/>
+    <b>基准路径</b>：{{PATH_BASE}}<br/>
+    即：低位组次日冲高后能守住涨幅、缓慢走强；基准组则一路回落。
+    但这个差距在 2025 年后已收窄到 1 个百分点以内。
+  </div>
+</section>
+
+<section>
+  <h2>三、今日(11-23)盘中低位候选</h2>
+  <p class="small">因子基准日 = 11-20 收盘；「现价/今日涨幅」为实时快照；「同型持10日」为该股结构同型历史样本的均值。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>代码</th><th>名称</th><th>连板</th><th>板型</th><th>11-20收盘</th><th>偏离MA20</th>
+      <th>20日位置</th><th>近10日涨停</th><th>现价</th><th>今日涨幅</th>
+      <th>同型持10日</th><th>2026基准持10日</th><th>同型胜率</th></tr>
+    {{T23}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>结论：今日 15 只低位候选里，没有一只具备统计意义上的正期望优势。</b>
+    同型样本的 10 日均值在 −1.33% ~ +1.44% 之间，绝大多数落在 −0.55%（与 2026 基准 −2.05% 相比略优，但绝对值仍为负）。
+    唯一略正的是<b>长华集团 605018（+1.20%）、芯瑞达 002983（+1.20%）、克来机电 603960（+1.44%）</b>，
+    但它们的共同点是「刚刚回到 MA20 附近（偏离 0~−1.2%）」，而非深度低位，且克来机电的样本仅 12 个。
+  </div>
+</section>
+
+<section>
+  <h2>四、昨日(11-20)低位候选 → 今日实际表现（事后验证）</h2>
+  <p class="small">11-20 的 23 只低位候选在 11-23 的实际走势，用于检验因子的近期有效性。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>代码</th><th>名称</th><th>连板</th><th>板型</th><th>11-19收盘</th><th>偏离MA20</th>
+      <th>20日位置</th><th>近10日涨停</th><th>现价</th><th>今日涨幅</th>
+      <th>同型持10日</th><th>2026基准持10日</th><th>同型胜率</th></tr>
+    {{T20}}
+  </table>
+  </div>
+  <div class="callout note">
+    <b>实盘验证（11-20 低位候选 → 11-23 盘中）</b>：23 只样本，相对 11-20 涨停日收盘
+    <b>平均 +2.06%、上涨 15 只（65%）、中位 +2.28%</b>，好于 2026 年低位组的回测均值（−1.29%）。
+    分化明显：凡拓数创 +13.47%、长华集团 +10.04%、克来机电 +10.02%、荣联科技 +10.06%、德龙汇能 +9.99%
+    vs 易天股份 −9.61%、华微电子 −6.66%、建业股份 −5.83%。
+    <b>注意：仅 1 个交易日的样本，不能据此判定因子有效；它只说明「低位组并非必然回落」，
+    涨跌主要由题材强度决定。</b>
+  </div>
+</section>
+
+<section>
+  <h2>五、操作建议</h2>
+  <ul>
+    <li><b>低位因子只能当「排除高位股」的反向过滤，不能当买入信号。</b>它在 2016–2024 年有效（测试段 +4.42%、胜率 61%），
+      但 2025 年后超额只剩 0.5~1 个百分点，2026 年甚至转负。</li>
+    <li><b>反向用更可靠：把「偏离 MA20 &gt; 15% 的高位股」排除掉。</b>
+      该组在训练/测试/2024后/2025后/2026年<b>全部区间稳定为负</b>（−2.35% ~ −3.93%，胜率 31%~35%）。</li>
+    <li>今日 15 只低位候选中，<b>优先回避一字板</b>（联创电子 002036，同型 10 日 −0.78%、胜率 35%）
+      与<b>已有连板历史的高位回落股</b>（锋龙股份 002931、光洋股份 002708，同型 −1.33%）。</li>
+    <li>若一定要参与，优先看 <b>长华集团 605018、芯瑞达 002983</b>（刚刚收复 MA20、量能温和），
+      其次 <b>克来机电 603960</b>（同型 +1.44% 但样本仅 12 个，可信度低）。
+      按超短处理：次日冲高即减，止损设 MA20 下方 3%。</li>
+    <li><b>真正的收益来自题材强度而非形态</b>：11-20 候选 1 日分化到 +13% ~ −9.6%，
+      赢的是继续涨停的半导体/算力主线（凡拓数创、长华集团、荣联科技），输的是题材熄火的（易天股份、华微电子）。
+      <b>选股应先定题材主线，再用低位因子做二次过滤。</b></li>
+  </ul>
+</section>
+
+<section>
+  <h2>六、数据说明与局限</h2>
+  <ul>
+    <li>11-23 为盘中数据，候选池与实时价格会随行情变化；收盘后需重跑。</li>
+    <li>同花顺涨停池接口偶发限流，抓取时做了多轮重试与本地缓存。</li>
+    <li>「同型」四维匹配（板数档 / 板型 / MA20 偏离档 / 20 日位置档），每股样本量 12~5,937，
+      样本少者的结论（如克来机电 n=12）仅供参考。</li>
+    <li>回测价格不复权；历史统计不构成投资建议。</li>
+  </ul>
+</section>
+
+<footer>hikyuu 本地日线回测 · 生成于 2026-11-23 · 配套数据：low_pos_screen_20261123.csv</footer>
+</div>
+</body>
+</html>

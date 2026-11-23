@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>维海德 301318 · 2026-11-23 走势回测与上涨概率</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;--warn:#b26a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;repeat;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th.num,td.num{text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);} .warn{color:var(--warn);}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>维海德（301318）· 今日走势回测与上涨概率</h1>
+<div class="meta">2026-11-23 收盘 · 数据：新浪日线 / 腾讯分时 / 新浪资金流 ·
+  回测：20cm 板块 9,532 个涨停事件（2,029 只创业板+科创板）+ 该股自身 14 次历史 ·
+  模型：涨停上涨概率模型（训练 2016-2021，测试 2022-2026）</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">收盘</div><div class="v pos">{{CLOSE}}</div><div class="s">{{CHG}} · 封 20cm 涨停 {{LIMIT}}</div></div>
+  <div class="kpi"><div class="l">模型上涨概率</div><div class="v warn">{{PROB}}</div><div class="s">历史分位 {{PCT}} 分位</div></div>
+  <div class="kpi"><div class="l">同型样本 3 日胜率</div><div class="v pos">{{NEAR_3W}}</div><div class="s">收益均值 {{NEAR_3}}</div></div>
+  <div class="kpi"><div class="l">主力资金</div><div class="v pos">{{FF_TODAY}}</div><div class="s">净占比 {{FF_TODAY_P}} · 超大单 {{FF_XL}}</div></div>
+</div>
+
+<section>
+  <h2>一、今天走成了什么样</h2>
+  <p>低开 <b>{{OPEN}}</b>（较昨收 {{PREV}} 低开 1.2%），9:37 触及 20cm 涨停 {{LIMIT}}，
+  10:00 前后开板回落，11:30 再度回封，<b>收盘 {{CLOSE}} = 最高价，尾盘封死</b>。
+  全天在板上约 193 分钟，封单资金仅 1,567 万元（占流通市值 0.78%）。</p>
+  <div class="two">
+    <div>
+      <table>
+        <tr><th>指标</th><th class="num">数值</th><th>含义</th></tr>
+        <tr><td>振幅</td><td class="num">{{AMP}}</td><td>最低 {{LOW}}，最高 {{HIGH}}</td></tr>
+        <tr><td>收盘位置</td><td class="num">{{CPOS}}</td><td>收在最高价，封板</td></tr>
+        <tr><td>上影线</td><td class="num">{{UP_SHADOW}}</td><td>无上影（收盘=最高）</td></tr>
+        <tr><td>换手率</td><td class="num">{{TURNOVER}}</td><td>流通市值 {{FLOATMV}}，小盘</td></tr>
+        <tr><td>量比(实时)</td><td class="num">{{LIANGBI}}</td><td>量比(5日) {{VR5}}，成交额 {{AMOUNT}}</td></tr>
+        <tr><td>近 10 日涨停数</td><td class="num">{{ZT10}}</td><td><b>首板，无连板</b></td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>近期走势</h3>
+      <table>
+        <tr><th>日期</th><th class="num">收盘</th><th class="num">涨跌</th></tr>
+        {{RECENT_ROWS}}
+      </table>
+    </div>
+  </div>
+  <div class="callout note">
+    <b>题材</b>：AI 应用 / 机器视觉主线当日走强（该板块主力净流入超 60 亿），
+    公司为音视频设备（视频会议摄像机）+ 教育数字化 + 超高清视频标的；
+    机器视觉板块 20cm 涨停共 3 只（维海德、华是科技、维宏股份）。
+    另有业绩支撑：Q3 单季营收同比增长超两成，合同负债较年初提升近七成。
+    <b>属板块共振型涨停，不是个股独立行情</b>。
+  </div>
+  <div class="callout key">
+    <b>资金流明显反转</b>：11-12 至 11-20 连续 7 个交易日主力<b>净流出</b>
+    （−457、−563、−555、−33、−392、−804、−670 万），今日<b>主力净流入 9,375 万（占成交额 63.78%），超大单 +3,481 万</b>。
+    <b>连续出货后单日大幅回流，量级与前 7 日的累计流出相当</b>——是资金态度的实质性反转，但只有 1 天，需次日确认。
+  </div>
+</section>
+
+<section>
+  <h2>二、位置：深跌后的坑底反包</h2>
+  <div class="two">
+    <div>
+      <h3>关键位置指标</h3>
+      <table>
+        <tr><th>指标</th><th class="num">今日(11-23)</th><th class="num">昨日前(11-20)</th></tr>
+        <tr><td>偏离 MA20</td><td class="num">{{DEV20}}</td><td class="num neg">{{DEV20_D1}}</td></tr>
+        <tr><td>20 日价格位置</td><td class="num">{{POS20}}</td><td class="num neg">{{POS20_D1}}</td></tr>
+        <tr><td>偏离 MA60</td><td class="num">{{DEV60}}</td><td class="num">—</td></tr>
+        <tr><td>前期 3 日涨幅</td><td class="num neg">{{PRE3}}</td><td class="num">—</td></tr>
+        <tr><td>前期 5 日涨幅</td><td class="num neg">{{PRE5}}</td><td class="num">—</td></tr>
+        <tr><td>前期 20 日涨幅</td><td class="num">{{PRE20}}</td><td class="num">—</td></tr>
+        <tr><td>前期 60 日涨幅</td><td class="num">{{PRE60}}</td><td class="num">—</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>判定</h3>
+      <p>11-12 起连续回调，11-19 单日 −5.11%、11-20 单日 −6.27%，<b>7 日累计跌幅超 20%</b>，
+      11-20 收盘 17.94 <b>跌破 MA20 达 −13.61%</b>，20 日价格位置仅 <b>1.47%</b>（几乎在最低点）。</p>
+      <p>今日一根 20cm 涨停阳线从坑底拉起，收盘 21.53 <b>重新站上 MA20（+3.60%）</b>，
+      也几乎抹平了前期 20 日的全部跌幅（前期 20 日 −1.56% → 现在 +1.56% 量级）。</p>
+      <div class="callout key" style="margin-top:8px">
+        <b>结论：教科书式的「低位首板 + 深跌反包」形态。</b>
+        与 11-19 的曼卡龙相比，本次的封板质量更好（封死收盘 vs 炸板），
+        但底部位置几乎一样（两者 D-1 偏离 MA20 分别为 −13.6% 和 −13.4%）。
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>三、20cm 板块同类形态回测（9,532 个事件）</h2>
+  <p class="small">样本池：创业板 + 科创板 2,029 只的全部封涨停事件（2016-2026，新浪日线）。
+  D1 开盘买入，持有至 D1+H 收盘。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>形态分组</th><th class="num">样本</th><th class="num">次日跳空</th><th class="num">高开占比</th>
+      <th class="num">持1日</th><th class="num">胜率</th><th class="num">持3日</th><th class="num">胜率</th>
+      <th class="num">持5日</th><th class="num">胜率</th><th class="num">持10日</th><th class="num">胜率</th></tr>
+    {{MKT_ROWS}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>最贴近今日的组：「封板 + 低位 + D-1位置&lt;20% + 前5日跌&gt;5%」</b>（n=158）：
+    次日跳空 +1.72%（高开 64%），持 1 日 <b>+2.84%、胜率 63%</b>，
+    持 3 日 <b>+7.10%、胜率 66%</b>，持 5 日 <b>+9.33%、胜率 62%</b>，持 10 日 <b>+9.08%、胜率 63%</b>。
+    收紧到「前5日跌&gt;8%」（n=125）表现更好：5 日 +11.05%、10 日 +11.21%、胜率 63%/66%。
+    <br/><b>但必须注意分年退化</b>：该组 2024 年 5 日 +19.32%/胜率 84%（n=74），
+    2025 年 +0.41%/胜率 31%（n=16），<b>2026 年 1 日 −1.00%/胜率 41%、10 日 −0.70%（n=44）</b>。
+    <b>这个形态在 2026 年已经失效。</b>
+  </div>
+  <h3>参数敏感性（稳健性）</h3>
+  <div class="scroll">
+  <table>
+    <tr><th>条件</th><th class="num">样本</th><th class="num">持3日</th><th class="num">胜率</th>
+      <th class="num">持5日</th><th class="num">胜率</th><th class="num">持10日</th><th class="num">胜率</th></tr>
+    {{SENS_ROWS}}
+  </table>
+  </div>
+  <p class="small">12 组参数组合全部为正（3 日 +5.8%~+8.0%），说明「低位反包 + 封板」这个组合本身在 20cm 板块是稳定的正期望结构。</p>
+</section>
+
+<section>
+  <h2>四、该股自身历史（14 次涨幅≥10%）</h2>
+  <div class="two">
+    <div>
+      <table>
+        <tr><th>口径</th><th class="num">1日</th><th class="num">3日</th><th class="num">5日</th><th class="num">10日</th></tr>
+        <tr><td>全部（{{OWN_N}} 次）</td>
+          <td class="num pos">{{ALL_1}}</td><td class="num pos">{{ALL_3}}</td>
+          <td class="num pos">{{ALL_5}}</td><td class="num pos">{{ALL_10}}</td></tr>
+        <tr><td><b>封板收盘</b>（{{SEAL_N}} 次）</td>
+          <td class="num pos">{{SEAL_1}}</td><td class="num pos">{{SEAL_3}}</td>
+          <td class="num pos">{{SEAL_5}}</td><td class="num pos">{{SEAL_10}}</td></tr>
+        <tr><td>炸板（{{ZB_N}} 次）</td>
+          <td class="num neg">{{ZB_1}}</td><td class="num neg">—</td>
+          <td class="num neg">{{ZB_5}}</td><td class="num neg">—</td></tr>
+        <tr><td>D-1 低位（{{LOW_N}} 次）</td>
+          <td class="num pos">{{LOW_1}}</td><td class="num pos">{{LOW_3}}</td>
+          <td class="num pos">{{LOW_5}}</td><td class="num pos">{{LOW_10}}</td></tr>
+      </table>
+      <p class="small">数值为 D1 开盘买入后的平均收益。</p>
+      <div class="callout key">
+        <b>该股的「封板 vs 炸板」差异极其显著</b>：7 次封板样本 1 日全涨（100%）、5 日 +62.05%；
+        7 次炸板样本 1 日 −3.28%、5 日 −4.17%、10 日胜率仅 29%。
+        <b>今日收盘封死，是最有利的那种形态</b>——这是比板块均值更强的个股特性。
+      </div>
+      <div class="callout risk">
+        <b>但封板样本集中在 2024-02-08 至 02-26 的一波 6 连 20cm 主升浪</b>
+        （当时 5 日 +169%、+103%、+81%、+56%……），属于连续妖股行情，样本独立性差。
+        <b>不可直接把 +62% 当作预期收益</b>。
+      </div>
+    </div>
+    <div>
+      <h3>逐次明细</h3>
+      <div class="scroll">
+      <table>
+        <tr><th>日期</th><th class="num">涨幅</th><th>板型</th><th class="num">D-1偏离MA20</th>
+          <th class="num">D-1位置</th><th class="num">前5日</th><th class="num">3日</th><th class="num">5日</th></tr>
+        {{OWN_ROWS}}
+      </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>五、模型打分与市场环境</h2>
+  <div class="two">
+    <div>
+      <h3>模型输出</h3>
+      <table>
+        <tr><th>持有期</th><th class="num">同型样本胜率</th><th class="num">收益均值</th></tr>
+        <tr><td>1 日</td><td class="num">{{NEAR_1W}}</td><td class="num pos">{{NEAR_1}}</td></tr>
+        <tr><td>2 日</td><td class="num">{{NEAR_2W}}</td><td class="num pos">{{NEAR_2}}</td></tr>
+        <tr><td>3 日</td><td class="num">{{NEAR_3W}}</td><td class="num pos">{{NEAR_3}}</td></tr>
+        <tr><td>5 日</td><td class="num">{{NEAR_5W}}</td><td class="num pos">{{NEAR_5}}</td></tr>
+        <tr><td>10 日</td><td class="num">{{NEAR_10W}}</td><td class="num pos">{{NEAR_10}}</td></tr>
+      </table>
+      <p class="small">同型样本 = 全历史中模型打分最接近本股的 5%（n={{NEAR_N}}）。</p>
+      <h3>该股 5 档低位的分年表现（D 组）</h3>
+      <table>
+        <tr><th>年份</th><th class="num">样本</th><th class="num">5日</th><th class="num">胜率</th>
+          <th class="num">10日</th><th class="num">胜率</th></tr>
+        <tr><td>2024</td><td class="num">{{Y24_N}}</td><td class="num pos">{{Y24_5}}</td>
+          <td class="num">{{Y24_5W}}</td><td class="num pos">{{Y24_10}}</td><td class="num">{{Y24_10W}}</td></tr>
+        <tr><td>2025</td><td class="num">{{Y25_N}}</td><td class="num">{{Y25_5}}</td>
+          <td class="num">{{Y25_5W}}</td><td class="num pos">{{Y25_10}}</td><td class="num">{{Y25_10W}}</td></tr>
+        <tr><td><b>2026</b></td><td class="num">{{Y26_N}}</td><td class="num neg">{{Y26_5}}</td>
+          <td class="num">—</td><td class="num neg">{{Y26_10}}</td><td class="num">—</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>市场环境</h3>
+      <table>
+        <tr><th>指标</th><th class="num">11-20</th><th class="num">11-23</th></tr>
+        <tr><td>涨停家数</td><td class="num">{{M20_ZT}}</td><td class="num">{{M23_ZT}}</td></tr>
+        <tr><td>赚钱效应</td><td class="num neg">{{M20_ME}}</td><td class="num pos">{{M23_ME}}</td></tr>
+        <tr><td>大盘当日涨跌</td><td class="num neg">{{M20_RET}}</td><td class="num pos">{{M23_RET}}</td></tr>
+        <tr><td>大盘偏离 MA20</td><td class="num neg">{{M20_DEV}}</td><td class="num neg">—</td></tr>
+        <tr><td>最高连板</td><td class="num">4</td><td class="num">{{M23_H}}</td></tr>
+      </table>
+      <div class="callout note">
+        <b>市场环境是打分偏高的主因</b>：模型最重要的特征是市场情绪。
+        11-20 赚钱效应 −3.51%、大盘 −4.11%（恐慌）；11-23 赚钱效应 <b>+7.72%</b>、
+        涨停家数 25 → <b>115 家</b>、大盘 +2.01%。<b>今天是「恐慌 → 修复」的切换日</b>，
+        这类日子历史上常见 1~2 天延续，但也很容易次日回吐。
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>六、结论与操作参考</h2>
+  <div class="callout key">
+    <b>综合结论：上涨概率高于曼卡龙，但「封单弱 + 2026 年形态失效 + 依赖板块」三项拖累确定性。</b><br/>
+    <b>支持上涨</b>：① 形态最标准——低位首板 + 深跌反包 + 收盘封死（该股封板样本 1 日胜率 100%）；
+    ② 20cm 板块同型组 3 日 +7.10%/胜率 66%、5 日 +9.33%/胜率 62%，12 组参数全正；
+    ③ 主力资金 7 日连续出货后单日净流入 9,375 万（占比 63.78%）；
+    ④ AI 应用 / 机器视觉主线共振，板块当日 3 只 20cm 涨停；
+    ⑤ 有业绩边际改善支撑（Q3 营收 +20%、合同负债 +70%）；
+    ⑥ 模型打分 {{PROB_RAW}}，历史分位 {{PCT}} 分位。<br/>
+    <b>反对上涨</b>：① <b>封单仅 1,567 万（流通市值 0.78%），极弱</b>——明早一旦低开容易直接走弱；
+    ② 该形态 2026 年已失效（D 组 1 日 −1.00%/胜率 41%）；③ 流通市值 20 亿，20cm 小盘波动极大；
+    ④ 依赖 AI/机器视觉板块持续，无个股独立动能；⑤ 前期 7 连跌套牢盘密集，21.53 上方仍有解套压力。
+  </div>
+  <h3>关键价位</h3>
+  <ul>
+    <li><b>压力 1</b>：{{LIMIT}} = 21.53（今日涨停价兼收盘价，明日高开即面对）</li>
+    <li><b>压力 2</b>：21.87~22.00（11-11 高点 21.88 + 整数关）</li>
+    <li><b>支撑 1</b>：20.90~21.00（今日 VWAP 20.91 + 11-16 收盘 20.95）</li>
+    <li><b>支撑 2</b>：20.17（11-18 收盘，突破颈线位）</li>
+    <li><b>支撑 3</b>：19.14（11-19 收盘），<b>跌破则反包形态失效</b></li>
+  </ul>
+  <h3>操作参考</h3>
+  <ul>
+    <li><b>未持有</b>：模型概率 53.7%、封单仅 0.78% 流通市值，<b>不建议追高</b>。
+      若要参与，等回踩 <b>20.90~21.00</b>（今日 VWAP）企稳再看，止损 <b>19.80</b>（今日低点上方）。</li>
+    <li><b>持有</b>：明日若高开并封住 22 元以上，可持有 1~2 天看板块持续；
+      若高开低走跌破 <b>20.90</b>，减仓；跌破 <b>19.14</b> 全部离场。</li>
+    <li><b>持有期</b>：该股封板样本的最佳窗口是 <b>3~5 日</b>（3 日 +47.86%、5 日 +62.05%）；
+      但那批样本是 2024-02 连板主升浪，<b>当前环境下应按 2~3 日的短线处理</b>。</li>
+    <li><b>观察指标</b>：① 明早封单能否放大到流通市值 2% 以上（当前 0.78%，偏弱）；
+      ② 主力资金能否连续第二日净流入；③ AI 应用 / 机器视觉板块今日的 3 只 20cm 涨停股（华是科技、维宏股份）明日是否助攻；
+      ④ 若明日低开且半小时不封板，按炸板处理（该股炸板样本 1 日 −3.28%）。</li>
+  </ul>
+  <div class="callout risk">
+    <b>局限</b>：① 本地 hikyuu 库不含创业板/科创板股票，本次 20cm 回测改用新浪全市场数据独立构建（2,029 只标的、9,532 个事件）；
+    ② 主模型（_zt_features_v2 面板）同样只含主板，故模型概率对 20cm 标的存在外推误差，
+    实际应更信任上面的 20cm 板块专用回测；③ 该股自身样本仅 14 次，且 7 次封板集中在 2024-02 一波行情，统计独立性差；
+    ④ 未纳入资金流与题材热度因子（今日这两项均正面，实际胜率应略高于模型值）。
+    以上为历史统计与模型输出，<b>不构成投资建议</b>。
+  </div>
+</section>
+
+<footer>hikyuu 本地日线 + 新浪/腾讯行情 · 生成于 2026-11-23</footer>
+</div>
+</body>
+</html>

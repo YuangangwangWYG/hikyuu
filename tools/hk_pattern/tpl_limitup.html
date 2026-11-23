@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>2026-11-19 涨停池清单与形态回测预测</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;--warn:#b26a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1160px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:21px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th:nth-child(n+4),td:nth-child(n+4){text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .num{text-align:right;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);}
+  .ow{color:#7b5cff;font-weight:600;}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>2026-11-19 涨停池清单 & 形态回测预测</h1>
+<div class="meta">清单来源：同花顺涨停池（沪深主板+创业板）· 日线：本地 hikyuu 2016-01~2026-11-18 + 腾讯 2026-11-19 ·
+  回测口径：D0=涨停日收盘，最早 D1 开盘买入，持有至 D1+H 收盘（A 股 T+1），过滤条件只用 D0 收盘已知信息</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">涨停家数</div><div class="v">{{N_STOCK}}</div><div class="s">当日全市场</div></div>
+  <div class="kpi"><div class="l">首板 / 2板 / 3板+</div><div class="v">{{N_BOARD1}} / {{N_BOARD2}} / {{N_BOARD3}}</div><div class="s">近10日涨停≥2次者 {{N_ZT2}} 只</div></div>
+  <div class="kpi"><div class="l">一字板</div><div class="v">{{N_ONEWORD}}</div><div class="s">其余为换手板</div></div>
+  <div class="kpi"><div class="l">低位（破MA20）</div><div class="v">{{N_LOWPOS}}</div><div class="s">历史唯一正期望组</div></div>
+  <div class="kpi"><div class="l">高位（偏离MA20>15%）</div><div class="v">{{N_HIGHPOS}}</div><div class="s">历史最差组</div></div>
+</div>
+
+<section>
+  <h2>一、今日涨停清单（共 {{N_STOCK}} 只）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>代码</th><th>名称</th><th>连板</th><th>板型</th><th>收盘</th><th>换手%</th>
+      <th>量比(5日)</th><th>MA20偏离</th><th>20日位置</th><th>近10日涨停</th>
+      <th>次日跳空</th><th>持10日</th><th>10日胜率</th><th>题材</th></tr>
+    {{ROWS}}
+  </table>
+  </div>
+  <p class="small">「次日跳空 / 持10日 / 10日胜率」为该股<b>结构同型历史样本</b>（同板数档、同板型、同 MA20 偏离档、同 20 日位置档，
+  2025-01 之后）的统计均值，非预测值；每只样本量 200~2,600 不等，明细见配套 CSV。</p>
+</section>
+
+<section>
+  <h2>二、全历史回测：涨停之后买什么</h2>
+  <p class="small">样本：{{SAMPLE}} 个涨停事件（2016-01 ~ 2026-11-18，沪深主板+创业板，剔除 ST/退市）。
+  涨停判定：收盘价 ≥ 前收盘 × (1+涨跌幅上限)，主板 10%、创业板/科创板 20%。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>分组</th><th>样本</th><th>次日跳空</th><th>高开占比</th><th>持1日</th><th>1日胜率</th>
+      <th>持10日</th><th>10日胜率</th></tr>
+    {{GROWS}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>结论一：涨停次日买入整体是负期望。</b>全样本持 10 日均值 {{BT_ALL}}、胜率 {{BT_WIN}}；
+    次日平均高开 {{BT_GAP}}（仅 {{BT_GAPWIN}} 的样本高开），<b>高开低走是常态</b>。
+    连板越高越差：3 板及以上 10 日中位 −0.4%，胜率仅 33%。
+  </div>
+  <div class="callout key">
+    <b>结论二：唯一稳定的正期望来自「低位」。</b>股价仍在 MA20 下方（<b>低位(偏离MA20&lt;0%)</b>，n={{LOW_N}}）的涨停，
+    持 10 日均值 {{LOW_H10}}、胜率 {{LOW_WIN}}，路径是「次日冲高 → 3 日见顶 → 逐步回落」，
+    相对涨停日收盘的均值路径为 +2.0% → +3.1% → +3.9% → +5.0%。
+    反之 <b>高位组（偏离MA20&gt;15%，n={{HIGH_N}}）</b> 持 10 日 {{HIGH_H10}}、胜率 {{HIGH_WIN}}，是最差的一组。
+    <b>今日 23 只里有 {{N_HIGHPOS}} 只落在高位组、{{N_LOWPOS}} 只落在低位组</b>——结构整体偏高位。
+  </div>
+</section>
+
+<section>
+  <h2>三、关键因子是否经得起样本外检验</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>分组</th><th>训练样本</th><th>测试2022-2026</th><th>2024后</th><th>2025后</th><th>2026年</th></tr>
+    {{RROWS}}
+  </table>
+  </div>
+  <p class="small">各区间为「D1 开盘买入持 10 日」均值（胜率）。</p>
+  <div class="callout note">
+    「低位/破 MA20」因子：训练 +1.63%(50%) → 测试 +4.42%(61%) → 2024 后 +4.60%(61%)，
+    <b>样本外依然有效且更强</b>；但 2025 后衰减到 +0.75%(49%)，2026 年 +0.82%(48%)，
+    <b>说明该因子的超额已大部分消失，现在只能算微正</b>。高位组则在全部区间稳定为负，可以直接作为规避条件。
+  </div>
+</section>
+
+<section>
+  <h2>四、今日 23 只的结构诊断与逐只推演</h2>
+  <div class="two">
+    <div>
+      <h3>结构偏弱的（高位连板，回测 10 日负期望）</h3>
+      <ul>
+        <li><b>盛剑科技 603324</b>（3天3板，偏离 MA20 +25.5%，20日位置 197%）：历史同型 10 日 −2.87%、胜率 33%，
+          路径次日冲到 +2.1% 后逐日回落 —— <b>最典型的见顶型</b>。</li>
+        <li><b>海立股份 600619</b>（3天2板，+26.6%，换手 14.3%）：同型 10 日 −3.60%、胜率 33.9%。</li>
+        <li><b>兴欣新材 001358</b>（首板但换手 30.6%、偏离 +26.2%）：同型 10 日 −3.60%、胜率 32.0%，
+          巨量换手 + 高位是最差组合。</li>
+        <li><b>全筑股份 603030 / 真视通 002771</b>（3天3板一字板）：次日跳空 +5.3%~+5.7% 后，
+          10 日 −2.45% / −0.79%；<b>一字板的溢价在次日开盘就已透支</b>。</li>
+        <li><b>华升股份 600156</b>（2天2板一字，偏离 +32.7%）：10 日 +0.18%，同型胜率仅 33.7%。</li>
+      </ul>
+    </div>
+    <div>
+      <h3>结构相对占优的（低位，历史上唯一正期望组）</h3>
+      <ul>
+        <li><b>中京电子 002579</b>（首板，偏离 MA20 −2.0%，20日位置 30%）：同型 10 日 <b>+4.19%、胜率 60.6%</b>，
+          全池最优；1 日 +1.02%、3 日 +1.86%、5 日 +2.78%，<b>逐级走高</b>。</li>
+        <li><b>金科股份 000656</b>（首板，偏离 −3.2%）：同型 10 日 +3.39%、胜率 57.4%。</li>
+        <li><b>襄阳轴承 000678</b>（首板，偏离 −4.8%，但换手 32.7%）：同型 10 日 +2.08%、胜率 56.4%；
+          样本仅 39 个，置信度低。</li>
+        <li><b>时空科技 605178</b>（首板，偏离 −6.9%，20日位置 29%）：同型 10 日 +2.96%、胜率 57.9%。</li>
+      </ul>
+      <h3>中间组（首板、位置中性）</h3>
+      <ul>
+        <li>江化微、九阳股份、广电电气、三佳科技、蓝箭电子、红宝丽、大港股份、兴业股份、康盛股份、
+          原尚股份、毅昌科技、格林达 —— 同型 10 日 −0.7% ~ −1.7%，胜率 37%~41%，<b>无明显超额</b>。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout note">
+    <b>题材结构：</b>今日 23 只里 14 只首板、9 只连板，题材以<b>半导体材料链</b>为主轴
+    （光刻胶/湿电子化学品/先进封装/存储芯片/封测共 9 只），另有液冷算力 3 只、回购 3 只。
+    出现 ≥2 只的题材只有 9 个，<b>集中度低、无主线共识</b>，这与历史统计中「同题材多股共振」的高胜率场景不同，
+    也解释了为何今日题材分散却仍只有 23 只涨停（情绪偏弱，非普涨行情）。
+  </div>
+</section>
+
+<section>
+  <h2>五、明日及后续走势推演</h2>
+  <h3>基准情景（约六成）</h3>
+  <ul>
+    <li><b>明日高开是大概率</b>（历史 63% 高开，均值 +2.0%），今日 23 只的开盘参考：盛剑科技 25.19→约 25.7、
+      海立股份 15.07→约 15.4、江化微 26.86→约 27.4、一字板股直接封在涨停附近。</li>
+    <li>但<b>开盘即卖是负期望</b>（次日开盘买入→收盘均值 −0.34%）：高开后全天回落是常态。</li>
+    <li>3 日内多数个股回到 5 日线附近，10 日中枢较涨停日收盘 <b>−1.3%</b>（约 −2 元级别的波动区间）。</li>
+  </ul>
+  <h3>分化情景</h3>
+  <ul>
+    <li><b>低位的 4 只</b>（中京电子、金科股份、襄阳轴承、时空科技）：历史上这类涨停 10 日 +2.0%~+4.2%、胜率 56%~61%，
+      是今日唯一有统计支撑的方向，但 2025 年后超额已衰减到 +0.8%，<b>不宜重仓</b>。</li>
+    <li><b>高位的 3 连板</b>（盛剑科技、全筑股份、真视通）：历史同型 10 日 −0.8%~−2.9%，胜率 33%~35%，
+      典型的「首日最强、次日最弱」，明日高开后回落概率大。</li>
+    <li>若明日半导体材料链出现<b>大面积连板</b>（≥3 只继续涨停），则今日首板中的半导体股会跟随，
+      否则 1~3 日内题材快速退潮。</li>
+  </ul>
+  <div class="callout key">
+    <b>可执行的筛选结论：</b>在这类涨停池里，唯一被历史数据反复验证、且样本外仍然成立的规则是
+    <b>「只买仍在 MA20 下方的首板（低位首板）」，回避「偏离 MA20 超 15% 的连板」</b>。
+    按此规则，今天只挑得出中京电子、金科股份、时空科技、襄阳轴承 4 只；
+    其余 19 只在统计上属于「高开低走 + 逐日回落」的高概率路径。
+  </div>
+</section>
+
+<section>
+  <h2>六、风险与局限</h2>
+  <ul>
+    <li>回测样本的「涨停」用收盘价判定，未区分一字/换手以外的封板质量差异（已用板型分档部分覆盖）。</li>
+    <li>「结构同型」每只股票的样本量在 39~2,600 之间，样本少的（如襄阳轴承 n=39）结论置信度低。</li>
+    <li>低位因子在 2025 年后已明显衰减，当前只能视为弱正期望，不构成可重仓的信号。</li>
+    <li>今日清单来自同花顺涨停池，与东财口径可能存在极个别差异（如 ST 股、20cm 标的）。</li>
+    <li>历史统计不构成投资建议；涨停股波动极大，实际操作需考虑流动性与滑点。</li>
+  </ul>
+</section>
+
+<footer>hikyuu 本地日线回测 · 生成于 2026-11-19 · 配套数据：limitup_pool_20261119.csv</footer>
+</div>
+</body>
+</html>

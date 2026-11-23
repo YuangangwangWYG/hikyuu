@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>创业板+科创板涨停 · 回测与上涨概率模型</title>
+<style>
+  :root{--bg:#f5f7fa;--card:#fff;--ink:#1a2233;--sub:#6b7686;--line:#e6eaf0;
+        --up:#d93a3a;--down:#1a9e6a;--accent:#1f6feb;--warn:#b26a00;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+       line-height:1.65;font-size:15px;}
+  .wrap{max-width:1160px;margin:0 auto;padding:28px 20px 60px;}
+  h1{font-size:25px;margin:0 0 6px;}
+  .meta{color:var(--sub);font-size:13px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 15px;}
+  .kpi .l{color:var(--sub);font-size:12px;margin-bottom:3px;}
+  .kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;}
+  .kpi .s{color:var(--sub);font-size:11.5px;margin-top:2px;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;}
+  h2{font-size:17px;margin:0 0 12px;padding-left:10px;border-left:3px solid var(--accent);}
+  h3{font-size:14px;margin:16px 0 8px;color:var(--sub);font-weight:600;}
+  p{margin:8px 0;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;}
+  th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;}
+  th.num,td.num{text-align:right;}
+  th{color:var(--sub);font-weight:600;font-size:12px;background:#fafbfd;white-space:nowrap;}
+  tr:hover td{background:#fafcff;}
+  .mono{font-family:ui-monospace,Menlo,monospace;color:var(--sub);}
+  .neg{color:var(--down);} .pos{color:var(--up);} .warn{color:var(--warn);}
+  .bar{background:#eef1f6;border-radius:3px;height:11px;overflow:hidden;}
+  .bar span{display:block;height:100%;background:linear-gradient(90deg,#4c8dff,#1f6feb);}
+  .callout{border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px;}
+  .callout.key{background:#fff8e8;border:1px solid #f2dfae;color:#6b4b00;}
+  .callout.risk{background:#fdf3f3;border:1px solid #f3d3d3;color:#8a2b2b;}
+  .callout.note{background:#f2f7ff;border:1px solid #d6e4ff;color:#26466f;}
+  ul{margin:8px 0 8px 20px;padding:0;} li{margin:4px 0;}
+  footer{color:var(--sub);font-size:12px;margin-top:26px;text-align:center;}
+  .small{font-size:12.5px;color:var(--sub);}
+  .scroll{overflow-x:auto;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  .p-hi{color:var(--up);font-weight:600;} .p-mid{color:var(--warn);} .p-lo{color:var(--sub);}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr);}.two{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>创业板 + 科创板涨停 · 回测与上涨概率模型</h1>
+<div class="meta">样本：{{NSAMPLE}} 个 20cm 封涨停事件（{{NSTOCK}} 只标的，{{NEVENT_DAYS}} 个涨停日，2020-08 ~ 2026-10）·
+  数据：新浪全市场日线（本地 hikyuu 库不含创业板/科创板，另行构建）·
+  时序切分：训练 {{NTRAIN}}（2020-08~2023-12），测试 {{NTEST}}（2024-01~2026-10）· 最佳模型：{{BEST}}</div>
+
+<div class="grid">
+  <div class="kpi"><div class="l">样本外 AUC</div><div class="v">{{AUC}}</div><div class="s">测试集 2024-01 起</div></div>
+  <div class="kpi"><div class="l">TOP10% 组合</div><div class="v pos">{{TOP_RET}}</div><div class="s">胜率 {{TOP_WIN}} · 基准 {{BASE_RET}}</div></div>
+  <div class="kpi"><div class="l">BOTTOM10% 组合</div><div class="v neg">{{BOT_RET}}</div><div class="s">胜率 {{BOT_WIN}} · 可作规避</div></div>
+  <div class="kpi"><div class="l">基准（全买）</div><div class="v">{{BASE_WIN}}</div><div class="s">胜率 {{BASE_WIN}} · 收益 {{BASE_RET}}</div></div>
+</div>
+
+<section>
+  <h2>一、总体结论：20cm 涨停整体是负期望</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>模型</th><th class="num">AUC</th><th class="num">LogLoss</th><th class="num">Brier</th>
+      <th class="num">基准胜率</th><th class="num">TOP10%收益</th></tr>
+    {{MROWS}}
+  </table>
+  </div>
+  <div class="callout risk">
+    <b>20cm 板块的裸信号是负期望</b>：全部 {{NSAMPLE}} 个封板事件，D1 开盘买入后 5 日均值
+    −1.30%、10 日 −1.53%，胜率仅 37~39%（与主板的 −0.93%/−1.48% 接近，但 20cm 波动更大）。
+    <b>这与「涨停后追高是负期望」的结论一致，且 20cm 没有例外。</b>
+  </div>
+  <div class="callout key">
+    <b>但模型能有效排序</b>：AUC {{AUC}}，TOP10% 组合 5 日 +3.67%（基准 −0.72%）；
+    BOTTOM10% 组合 5 日 −8.30%、胜率仅 15.9%。
+    <b>价值同样在「排除」而非「选择」</b>——避开最差的那 10%，比追逐最好的 10% 收益更大。
+  </div>
+</section>
+
+<section>
+  <h2>二、概率分档</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>分档（由低到高）</th><th class="num">样本</th><th class="num">预测概率</th>
+      <th class="num">实际胜率</th><th class="num">均值收益</th><th class="num">中位收益</th></tr>
+    {{BROWS}}
+  </table>
+  </div>
+  <p class="small">分档 1 → 5 由低到高。中位收益始终为负，说明<b>即使最高档也主要靠少数大牛股贡献收益</b>。</p>
+</section>
+
+<section>
+  <h2>三、特征重要性（Logistic 系数绝对值）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>因子组</th><th>特征</th><th style="width:40%">相对重要度</th><th class="num">数值</th></tr>
+    {{FIROWS}}
+  </table>
+  </div>
+  <div class="callout note">
+    <b>20cm 板块的驱动因素与主板不同</b>：最重要的是 <b>dev60（偏离 MA60）</b>——即股价相对中期趋势的位置，
+    其次是 <b>rel5（5 日相对大盘超额）</b>、<b>vr10（10 日量比）</b>、<b>pre20（前期 20 日涨幅）</b>。
+    <b>「涨停形态」类特征（涨跌幅、上影、收盘位置）几乎不携带信息</b>——因为 20cm 涨停都是 +20%，形态本身没有区分度。
+    <b>真正有区分度的是「前期涨了多少」和「相对大盘强不强」。</b>
+  </div>
+</section>
+
+<section>
+  <h2>四、单因子分位收益（训练集，持 3 日）</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>特征</th><th class="num">最低五分位</th><th class="num">最高五分位</th><th class="num">价差</th></tr>
+    {{SFROWS}}
+  </table>
+  </div>
+  <div class="callout note">
+    <b>「市场情绪过高」是明确的负面因子</b>：20cm 最高连板高度（mkt_zt_height）从 Q1 的 +1.19% 降到 Q5 的 −2.53%（价差 −3.72%），
+    20cm 涨停家数（mkt_zt_count）Q1 +0.64% → Q5 −2.53%。
+    <b>当板块已经涨得很热闹（高度板多、涨停家数多）时，20cm 涨停的接力风险最大。</b>
+    这与主板的「情绪好 → 更容易延续」正好相反，<b>是 20cm 的独特风险点</b>。
+  </div>
+</section>
+
+<section>
+  <h2>五、规则化分组（全样本 / 样本外）</h2>
+  <div class="two">
+    <div>
+      <h3>全样本（2020-08 ~ 2026-10）</h3>
+      <div class="scroll">
+      <table>
+        <tr><th>分组</th><th class="num">样本</th><th class="num">1日</th><th class="num">3日</th>
+          <th class="num">5日</th><th class="num">10日</th></tr>
+        {{RROWS}}
+      </table>
+      </div>
+    </div>
+    <div>
+      <h3>样本外（2024-01 起）</h3>
+      <div class="scroll">
+      <table>
+        <tr><th>分组</th><th class="num">样本</th><th class="num">1日</th><th class="num">3日</th>
+          <th class="num">5日</th><th class="num">10日</th><th class="num">5日胜率</th></tr>
+        {{TROWS}}
+      </table>
+      </div>
+    </div>
+  </div>
+  <div class="callout key">
+    <b>有效的规则（样本外仍成立）</b>：<br/>
+    ① <b>「低位反包」</b>（D-1 破 MA20 + 20 日位置&lt;20% + 前 5 日跌&gt;5%）：1 日 +2.48%、3 日 +6.99%、
+    5 日 <b>+10.41%</b>、10 日 +10.31%，5 日胜率 64%（收紧到前 5 日跌&gt;8% 则 +12.51%/+12.57%、胜率 66%）；<br/>
+    ② <b>「一字板」</b>：1 日 +4.95%、5 日 +12.67%、10 日 +17.49%；<br/>
+    ③ <b>「低位 + 缩量」</b>（量比&lt;1.5）：5 日 +3.15%、胜率 52%；<br/>
+    ④ <b>「赚钱效应为负时的 20cm 涨停」反而更好</b>（+0.79%/+0.29%，vs 赚钱效应为正时的 −1.73%）——
+    市场好时资金追高 20cm 反而被套。<br/>
+    <b>无效/负面的</b>：高位股（D-1 &gt;MA20+15%）5 日 −2.18%；放量（量比≥2）5 日 −1.98%；开过板的非一字 5 日 −2.00%。
+  </div>
+</section>
+
+<section>
+  <h2>六、分年退化情况（关键风险）</h2>
+  <div class="two">
+    <div>
+      <h3>最优组「低位+位置&lt;20%+前5日跌&gt;5%」分年</h3>
+      <table>
+        <tr><th>年份</th><th class="num">样本</th><th class="num">1日</th><th class="num">胜率</th>
+          <th class="num">5日</th><th class="num">胜率</th><th class="num">10日</th></tr>
+        {{DYR}}
+      </table>
+    </div>
+    <div>
+      <h3>全样本基准分年</h3>
+      <table>
+        <tr><th>年份</th><th class="num">样本</th><th class="num">1日</th>
+          <th class="num">5日</th><th class="num">10日</th></tr>
+        {{BYR}}
+      </table>
+    </div>
+  </div>
+  <div class="callout risk">
+    <b>最优组在 2026 年已经失效</b>：2024 年 5 日 +19.32%/胜率 84%（n=74）→ 2025 年 +0.41%/胜率 31%（n=16）
+    → <b>2026 年 1 日 −2.20%/胜率 31%、5 日 −3.44%/胜率 36%（n=36）</b>。
+    <br/><b>而且 2026 年该组甚至跑输全市场基准</b>（全样本 2026：1 日 +0.31%、5 日 −1.52%）。
+    <b>结论：20cm 的低位反包策略在 2026 年当前环境下是失效的，不应据此建仓。</b>
+    模型本身在 2024-2026 三年仍稳定为正（TOP10% 收益 +6.38% / +6.43% / +2.72%），
+    <b>说明模型（多因子）比单条规则更抗退化——这是使用模型而非固定规则的主要理由。</b>
+  </div>
+</section>
+
+<section>
+  <h2>七、模型的分年滚动验证</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>年份</th><th class="num">样本</th><th class="num">AUC</th><th class="num">基准胜率</th>
+      <th class="num">TOP10%收益</th><th class="num">BOTTOM10%收益</th><th class="num">全样本收益</th></tr>
+    {{YROWS}}
+  </table>
+  </div>
+  <div class="callout note">
+    模型在 2024 年最强（AUC 0.623、TOP10% +6.38%），2025-2026 降到 0.526（AUC 接近随机），
+    但 TOP10% 仍保持正超额（+6.43% / +2.72%）。
+    <b>说明「高概率组」在近两年确实更抗跌/更抗亏，但「区分度」在下降</b>——
+    意味着现在选股更像是在做「排除」而非「精选」。
+  </div>
+</section>
+
+<section>
+  <h2>八、持有期、成本、分板块、消融</h2>
+  <div class="two">
+    <div>
+      <h3>持有期（TOP30% 组合）</h3>
+      <table>
+        <tr><th>持有</th><th class="num">样本</th><th class="num">胜率</th><th class="num">收益</th>
+          <th class="num">中位</th><th class="num">基准</th><th class="num">95%CI</th></tr>
+        {{HROWS}}
+      </table>
+      <h3>交易成本（持 3 日，TOP30%）</h3>
+      <table>
+        <tr><th class="num">成本</th><th class="num">净收益</th><th class="num">95%CI</th><th class="num">胜率</th></tr>
+        {{COROWS}}
+      </table>
+    </div>
+    <div>
+      <h3>分板块（测试集）</h3>
+      <table>
+        <tr><th>板块</th><th class="num">样本</th><th class="num">AUC</th><th class="num">胜率</th>
+          <th class="num">收益</th><th class="num">基准</th></tr>
+        {{BDROWS}}
+      </table>
+      <h3>特征消融</h3>
+      <table>
+        <tr><th>特征集</th><th class="num">AUC</th><th class="num">TOP30%胜率</th>
+          <th class="num">TOP30%收益</th></tr>
+        {{ABROWS}}
+      </table>
+      <h3>概率校准</h3>
+      <table>
+        <tr><th>预测区间</th><th class="num">样本</th><th class="num">平均预测</th><th class="num">实际胜率</th></tr>
+        {{CALROWS}}
+      </table>
+    </div>
+  </div>
+  <div class="callout note">
+    <b>持有期</b>：1~3 日收益最高（+1.04% / +0.85% / +1.06%），5 日后收益衰减但仍正；中位数全部为负，
+    说明收益完全靠右尾。<b>建议超短（1~3 日）持有，不宜按中位数做决策</b>。<br/>
+    <b>成本</b>：0.46% 全成本下净收益仍 +0.99%，可承受。<br/>
+    <b>分板块</b>：<b>科创板明显优于创业板</b>（TOP30% +3.16% vs +0.51%，AUC 0.579 vs 0.550），
+    因科创板中多为硬科技，波动更小、抛压更轻。<br/>
+    <b>消融</b>：去掉市场环境后 AUC 0.5355（明显下降），去掉形态反而升到 0.5614 ——<b>形态特征是噪声</b>。
+  </div>
+</section>
+
+<section>
+  <h2>九、当前 20cm 涨停池评分（2026-11-23 收盘，{{NSCORE}} 只）</h2>
+  <p class="small">特征基准日 = 11-20 收盘（无前视）；「同型5日」为模型打分最接近的 5% 同型样本的均值。
+  其中低位组 {{N_LOW}} 只、D-1 位置&lt;20% 的 {{N_LOWPOS}} 只、两者兼具的 {{N_DEEP}} 只、缩量（量比&lt;1.5）的 {{N_SHRINK}} 只。</p>
+  <div class="scroll">
+  <table>
+    <tr><th>代码</th><th>名称</th><th>板块</th><th>连板</th><th class="num">上涨概率</th>
+      <th class="num">分位</th><th class="num">偏离MA20</th><th class="num">D-1位置</th>
+      <th class="num">量比5日</th><th class="num">同型5日</th><th class="num">5日胜率</th>
+      <th class="num">同型10日</th><th>题材</th></tr>
+    {{SROWS}}
+  </table>
+  </div>
+  <div class="callout key">
+    <b>如何用这份清单</b>：① <b>先排雷</b>——BOTTOM 组的标的（偏离 MA20 为正、位置高、量比大）应当直接排除，
+    该组历史上 5 日 −2.18%、10 日 −2.20%；② <b>再看低位</b>——模型高分股普遍是「偏离 MA20 为负 + D-1 位置接近 0」的深跌反包；
+    ③ <b>最后看缩量</b>——20cm 板块里「低位 + 缩量」是独立有效的正因子（5 日 +3.15%），
+    而「放量」的 20cm 涨停 5 日 −1.98%，<b>放量反而是危险信号</b>，这与主板相反。
+  </div>
+</section>
+
+<section>
+  <h2>十、方法论与局限</h2>
+  <ul>
+    <li><b>数据源独立</b>：本地 hikyuu 库不含创业板/科创板股票，本次用新浪接口抓取 2,029 只 20cm 标的的全历史日线独立构建面板；
+      模型与主板模型完全分离，避免跨板块外推。</li>
+    <li><b>严格时序</b>：特征只用 D0 收盘已知信息（含 D-1 的位置与环境因子），D1 开盘买入，无未来函数。</li>
+    <li><b>样本量限制</b>：20cm 面板起点 2020-08（科创板 2019 年才开板），训练段仅 3,467 个样本，
+      比主板的 40,789 少一个数量级，<b>模型稳定性天然弱于主板模型</b>。</li>
+    <li><b>未纳入</b>：资金流（东财限流严重，无法稳定回溯历史）、题材热度、龙虎榜、历史流通市值。</li>
+    <li><b>20cm 的固有风险</b>：单日 ±20%、无涨跌停缓冲、次日跳空可达 ±10%，
+      实盘滑点远大于主板，本报告的成本假设（0.46% 内）可能仍偏低。</li>
+    <li>历史统计与模型输出<b>不构成投资建议</b>。</li>
+  </ul>
+</section>
+
+<footer>新浪全市场日线 + RandomForest/Logistic · 生成于 2026-11-24 · 配套数据：limitup_20cm_score_20261123.csv</footer>
+</div>
+</body>
+</html>
