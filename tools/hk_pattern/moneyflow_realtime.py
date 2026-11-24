@@ -185,14 +185,19 @@ def write_html(path, inflow, outflow, source, elapsed, total, snapshot_time):
 
     def row(r, idx):
         net = (r.get('main_net') or 0) / 1e4
-        # 净额为 0 时用中性色
-        cls = 'flat' if abs(net) < 0.5 else ('pos' if net > 0 else 'neg')
+        # 零值不加正负号；小额视为零，用中性色
+        if abs(net) < 0.05:
+            cls, net_txt = 'flat', '0'
+        elif net > 0:
+            cls, net_txt = 'pos', '+%.0f' % net
+        else:
+            cls, net_txt = 'neg', '%.0f' % net
         return ('<tr><td class="num">%d</td><td class="mono">%s</td><td>%s</td>'
-                '<td class="tag">%s</td><td class="num">%s</td><td class="num %s">%+.0f</td>'
+                '<td class="tag">%s</td><td class="num">%s</td><td class="num %s">%s</td>'
                 '<td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
                 '<td class="num">%s</td></tr>') % (
             idx, r['code'], (r.get('name') or ''), r.get('board'),
-            r.get('price'), cls, net, r.get('main_ratio'), r.get('chg'),
+            r.get('price'), cls, net_txt, r.get('main_ratio'), r.get('chg'),
             r.get('turnover'), round((r.get('amount') or 0) / 1e4, 0))
 
     in_rows = ''.join(row(r, i) for i, r in enumerate(inflow, 1))
