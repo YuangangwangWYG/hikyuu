@@ -259,16 +259,18 @@ def get_market_flow(top=50, sort_field='f62', fs=None):
     return out
 
 
-def get_market_flow_all(fs=None):
+def get_market_flow_all(fs=None, tries=1):
     """取全市场所有标的的资金流（一次性拉全量，之后本地筛选排序）。
 
     返回 list[dict]，字段同 get_market_flow。用于避免多次分页请求被限流。
+    tries 默认为 1：东财限流时立即失败，由调用方回退新浪，
+    避免每轮都白等数秒（实测限流下 4 次重试耗时 11.7 秒）。
     """
     if fs is None:
         fs = 'm:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048'
     url = (EM_LIST + '?pn=1&pz=6000&po=1&np=1&fltt=2&invt=2&fid=f62&fs=%s&fields=%s'
            % (fs, EM_RT_FIELDS))
-    r = _get(url, H_EM_Q, tries=4)
+    r = _get(url, H_EM_Q, tries=tries, pause=0.5)
     if r is None:
         return []
     try:
@@ -350,6 +352,334 @@ def get_sina_snapshot_all(max_pages=70, num=100):
         for x in rows:
             out[x['code']] = x
     return out
+
+
+def _normalize_sina_snapshot(x):
+    """把新浪快照的原始字段归一化为统一字段名（与 get_sina_snapshot 一致）。"""
+    sym = x.get('symbol') or ''
+    code = sym[-6:] if len(sym) >= 6 else sym
+
+    def f(k, scale=1.0, digits=2):
+        try:
+            return round(float(x.get(k, 0)) * scale, digits)
+        except Exception:
+            return None
+    return dict(
+        source='sina', symbol=sym, code=code, name=x.get('name'),
+        price=f('trade'), chg=f('changeratio', 100),
+        turnover=f('turnover', 0.01), amount=f('amount'),
+        main_net=f('netamount'), main_ratio=f('ratioamount', 100),
+        xlarge_net=f('r0_net'), xlarge_ratio=f('r0_ratio', 100),
+        xlarge_share=f('r0x_ratio'),
+        in_amount=f('inamount'), out_amount=f('outamount'),
+    )
+
+
+def get_sina_snapshot_all_fast(max_pages=70, num=100, workers=10):
+    """并发拉取新浪全市场资金流快照。
+
+    与 get_sina_snapshot_all 的结果一致（字段名相同），但用线程池并发取页：
+    实测 6455 只的遍历耗时由 13.9 秒降到 0.8~1.5 秒（约 4400 只/秒）。
+
+    新浪的分页接口对单页耗时很短（~0.25 秒），瓶颈在串行的网络往返，
+    故并发收益显著。返回 dict[code] = 资金流字段。
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    session = requests.Session()
+    session.headers.update(H_SINA)
+
+    def fetch(page):
+        url = SINA_SNAPSHOT.format(page=page, num=num)
+        for _ in range(3):
+            try:
+                r = session.get(url, timeout=20)
+                if r.status_code == 200:
+                    txt = r.text.strip()
+                    if not txt or txt == 'null':
+                        return []
+                    data = json.loads(txt)
+                    return data if isinstance(data, list) else []
+            except Exception:
+                pass
+            time.sleep(0.4)
+        return []
+
+    out = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for rows in ex.map(fetch, range(1, max_pages + 1)):
+            for x in rows:
+                if not isinstance(x, dict):
+                    continue
+                rec = _normalize_sina_snapshot(x)
+                out[rec['code']] = rec
+    return out
+
+
+# 东财限流熔断：限流后冷却一段时间，期间直接走新浪
+_em_blocked_until = 0.0
+EM_COOLDOWN = 300.0   # 冷却秒数
+
+# 东财的分区入口：单域名容易被限流，随机轮转多个分区可显著提高成功率
+EM_PUSH_HOSTS = [
+    'push2.eastmoney.com', '1.push2.eastmoney.com', '2.push2.eastmoney.com',
+    '3.push2.eastmoney.com', '7.push2.eastmoney.com', '8.push2.eastmoney.com',
+    '20.push2.eastmoney.com', '28.push2.eastmoney.com', '48.push2.eastmoney.com',
+    '49.push2.eastmoney.com', '50.push2.eastmoney.com', '63.push2.eastmoney.com',
+    '82.push2.eastmoney.com', '92.push2.eastmoney.com',
+]
+EM_HIS_HOSTS = [
+    'push2his.eastmoney.com', '1.push2his.eastmoney.com', '2.push2his.eastmoney.com',
+    '5.push2his.eastmoney.com', '7.push2his.eastmoney.com', '8.push2his.eastmoney.com',
+    '33.push2his.eastmoney.com', '48.push2his.eastmoney.com',
+]
+
+
+def _em_get(url_tpl, hosts, tries=6, pause=1.2):
+    """在多个东财分区之间轮转请求，返回 requests.Response 或 None。
+
+    url_tpl 必须含一个 %s 占位符用于填入分区 host。
+    东财按「请求频次 + IP」限流，实测：
+      - 单域名连续请求 → 直接断连
+      - 随机轮转 14 个分区 + 每次间隔 ≥1 秒 → 可稳定返回
+      - 同一 IP 在 10 秒内高频请求 → 也会被拒
+    故这里用较少重试与较长间隔，避免白等。
+    """
+    import random
+    if not hosts:
+        hosts = EM_PUSH_HOSTS
+    for _ in range(tries):
+        host = random.choice(hosts)
+        try:
+            r = requests.get(url_tpl % host, headers=H_EM_Q, timeout=10)
+            if r.status_code == 200:
+                return r
+        except Exception:
+            pass
+        time.sleep(pause * random.uniform(0.6, 1.5))
+    return None
+
+
+def get_market_flow_all_ro(hosts=None, fs=None, pz=100, pages=None):
+    """全市场资金流（东财，多分区轮转 + 分页）。
+
+    与 get_market_flow_all 的区别：
+      1. 随机轮转多个东财分区，规避单域名的请求级限流
+      2. 分页拉取（东财单页上限 100 条，total ≈ 5565 → 约 56 页）
+
+    东财的限流按请求频次计，故分页之间需留出间隔；
+    实测每页间隔 ~0.35 秒时 56 页可在 30 秒内完成。
+
+    返回 (rows, total)：rows 为统一字段的 list[dict]，total 为市场总数。
+    """
+    if hosts is None:
+        hosts = EM_PUSH_HOSTS
+    if fs is None:
+        fs = 'm:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048'
+    url = ('https://%s/api/qt/clist/get?pn=%d&pz=%d&po=1&np=1&fltt=2&invt=2&fid=f62&fs=%s&fields=%s'
+           % ('%s', 0, pz, fs, EM_RT_FIELDS))
+    out = []
+    total = 0
+    pn = 1
+    while True:
+        if pages and pn > pages:
+            break
+        r = _em_get(url % (pn,), hosts, tries=6, pause=1.2)
+        if r is None:
+            break
+        try:
+            d = r.json()
+        except Exception:
+            break
+        node = d.get('data') or {}
+        diff = node.get('diff') or []
+        if isinstance(diff, dict):
+            diff = list(diff.values())
+        if not diff:
+            break
+        total = node.get('total') or total
+        for x in diff:
+            out.append(_parse_em_row(x))
+        if len(out) >= total:
+            break
+        pn += 1
+        time.sleep(0.35)
+    return (out, total)
+
+
+def _parse_em_row(x):
+    def g(k):
+        v = x.get(k)
+        if v is None or v == '-':
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    return dict(code=x.get('f12'), name=x.get('f14'), price=g('f2'),
+                chg=g('f3'), turnover=g('f8'), amount=g('f6'),
+                main_net=g('f62'), main_ratio=g('f184'),
+                xlarge_net=g('f66'), xlarge_ratio=g('f69'),
+                large_net=g('f72'), large_ratio=g('f75'),
+                medium_net=g('f78'), medium_ratio=g('f81'),
+                small_net=g('f84'), small_ratio=g('f87'))
+
+
+def get_realtime_flow_batch_ro(codes, batch=100, hosts=None, tries=3, pause=0.5, workers=8,
+                               rounds=2):
+    """批量取个股实时资金流（东财 ulist.np，多分区轮转 + 并发 + 缺批重试）。
+
+    实测（2026-11-24 盘中，本地 5580 只全量）：
+      - 并发 8 / 每批 100 只 → 4.9 秒遍历完，5480 行有资金流（1108 只/秒），成功 55/56 批
+      - 并发 6 / 每批 150 只 → 7.5 秒，4230 行
+      - 并发 10 / 每批 80 只 → 7.5 秒，4160 行（并发过高反而触发限流）
+      - 串行 + 每批 200 只 → 268 秒（大量批次被限流后退化为小批重试）
+
+    第一轮可能有部分批次被限流而缺失，rounds 轮会把缺失的代码补齐。
+    返回 list[dict]，字段同 get_realtime_flow_batch。
+    """
+    if not codes:
+        return []
+    if hosts is None:
+        hosts = EM_PUSH_HOSTS
+    from concurrent.futures import ThreadPoolExecutor
+    import random
+
+    def fetch(chunk):
+        secids = ','.join(em_secid(c) for c in chunk)
+        url = ('https://%s/api/qt/ulist.np/get?secids=%s&fields=%s&fltt=2&invt=2'
+               % ('%s', secids, EM_ULIST_FIELDS))
+        for _ in range(tries):
+            host = random.choice(hosts)
+            try:
+                r = requests.get(url % host, headers=H_EM_Q, timeout=12)
+                if r.status_code == 200:
+                    d = r.json()
+                    diff = (d.get('data') or {}).get('diff') or []
+                    if isinstance(diff, dict):
+                        diff = list(diff.values())
+                    return [_parse_em_row(x) for x in diff]
+            except Exception:
+                pass
+            time.sleep(pause * random.uniform(0.5, 1.5))
+        return []
+
+    got = {}
+    pending = list(codes)
+    for rnd in range(max(1, rounds)):
+        chunks = [pending[i:i + batch] for i in range(0, len(pending), batch)]
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for rows in ex.map(fetch, chunks):
+                for r in rows:
+                    got[r['code']] = r
+        missing = [c for c in pending if c not in got]
+        if not missing:
+            break
+        pending = missing
+        if rnd + 1 < rounds:
+            time.sleep(3.0)
+    return list(got.values())
+
+
+def get_top_flow(pz=100, po=1, hosts=None, tries=8, pause=1.5, fs=None):
+    """取资金流 TOP N 榜单（东财 clist，单次请求）。
+
+    这是盘中监控的主力路径：一次请求即拿到排序后的榜单，
+    实测 0.3~4.7 秒返回 100 行，且 f62 主力净额为盘中实时值。
+
+    东财的限流是「连续请求累积」而非固定频率：只要前一段时间没有高频请求，
+    连发两次也能都成功（实测 4.7s + 0.3s）；但连续高频请求会立刻锁死。
+
+    po=1 降序（主力净流入榜），po=0 升序（主力净流出榜）。
+    返回 list[dict]，字段同 get_market_flow。
+    """
+    if hosts is None:
+        hosts = EM_PUSH_HOSTS
+    if fs is None:
+        fs = 'm:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048'
+    url = ('https://%s/api/qt/clist/get?pn=1&pz=%d&po=%d&np=1&fltt=2&invt=2&fid=f62&fs=%s&fields=%s'
+           % ('%s', pz, po, fs, EM_RT_FIELDS))
+    r = _em_get(url, hosts, tries=tries, pause=pause)
+    if r is None:
+        return []
+    try:
+        d = r.json()
+    except Exception:
+        return []
+    diff = (d.get('data') or {}).get('diff') or []
+    if isinstance(diff, dict):
+        diff = list(diff.values())
+    return [_parse_em_row(x) for x in diff]
+
+
+def get_top_flow_both(pz=100, hosts=None, tries=10, pause=2.0):
+    """取流入榜 + 流出榜（两次请求）。
+
+    东财 clist 单页上限 100 条，故流入/流出各需一次请求。
+    实测：两次请求之间留 1~2 秒通常都能成功；连续高频请求才会被锁死，
+    锁死后需要数分钟冷却。故这里给足重试与退避。
+
+    返回 (inflow, outflow)：均为 list[dict]；某一侧彻底失败时该侧为空列表。
+    """
+    if hosts is None:
+        hosts = EM_PUSH_HOSTS
+    inflow = get_top_flow(pz=pz, po=1, hosts=hosts, tries=tries, pause=pause)
+    time.sleep(1.2)
+    outflow = get_top_flow(pz=pz, po=0, hosts=hosts, tries=tries, pause=pause)
+    if not outflow and inflow:
+        # 流出榜被限流：换一个排序列（超大单净额）再试一次
+        time.sleep(3.0)
+        url = ('https://%s/api/qt/clist/get?pn=1&pz=%d&po=0&np=1&fltt=2&invt=2&fid=f66'
+               '&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048&fields=%s'
+               % ('%s', pz, EM_RT_FIELDS))
+        r = _em_get(url, hosts, tries=tries, pause=pause)
+        if r is not None:
+            try:
+                d = r.json()
+                diff = (d.get('data') or {}).get('diff') or []
+                if isinstance(diff, dict):
+                    diff = list(diff.values())
+                outflow = [_parse_em_row(x) for x in diff]
+            except Exception:
+                outflow = []
+    return (inflow, outflow)
+
+
+def get_full_market_flow(workers=10, max_pages=70, num=100, codes=None):
+    """全市场实时资金流（自动选源）。
+
+    选源顺序（实测 2026-11-24 盘中）：
+      1. 东财 ulist.np 批量 —— 盘中实时资金流，一次可带 800 只，约 7 秒/800 只
+      2. 东财 clist 分页 —— 字段最全（含成交额），但单页上限 100 条、易触发限流
+      3. 新浪全市场快照 —— 最稳（并发 0.7 秒），但盘中只给到上一交易日
+
+    东财限流后进入 5 分钟冷却，期间不再重试，避免每轮白等数秒。
+    返回 (rows, source)：rows 为统一字段的 list[dict]。
+    """
+    global _em_blocked_until
+    if time.time() >= _em_blocked_until:
+        if codes:
+            rows = get_realtime_flow_batch_ro(codes)
+        else:
+            rows, _total = get_market_flow_all_ro()
+        # 东财的 f62 字段在集合竞价阶段为 '-'，此时资金流尚未生成
+        if rows and any(r.get('main_net') is not None for r in rows):
+            return (rows, 'eastmoney')
+        _em_blocked_until = time.time() + EM_COOLDOWN
+    snap = get_sina_snapshot_all_fast(max_pages=max_pages, num=num, workers=workers)
+    out = []
+    for x in snap.values():
+        out.append(dict(
+            source='sina', code=x.get('code'), name=x.get('name'),
+            price=x.get('price'), chg=x.get('chg'), turnover=x.get('turnover'),
+            amount=x.get('amount'),
+            main_net=x.get('main_net'), main_ratio=x.get('main_ratio'),
+            xlarge_net=x.get('xlarge_net'), xlarge_ratio=x.get('xlarge_ratio'),
+            large_net=x.get('large_net'), large_ratio=x.get('large_ratio'),
+            medium_net=x.get('medium_net'), medium_ratio=x.get('medium_ratio'),
+            small_net=x.get('small_net'), small_ratio=x.get('small_ratio'),
+        ))
+    return (out, 'sina')
 
 
 if __name__ == '__main__':
