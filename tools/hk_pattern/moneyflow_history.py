@@ -1,0 +1,352 @@
+# -*- coding: utf-8 -*-
+"""历史交易日资金流榜单：东财数据中心个股资金流报表。
+
+数据源（实测 2026-11-25）：
+  东财数据中心 RPT_DMSK_TS_STOCKNEW
+    https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DMSK_TS_STOCKNEW
+    filter=(TRADE_DATE='2026-11-24')
+    单页上限 500 条，实测一次请求 0.31 秒可取 5207 只 × 31 字段。
+    这是全市场按交易日拉资金流的最快路径（东财 push2 的 ulist/clist
+    只能取当日，历史需逐只走 fflow/daykline，5580 只要几分钟）。
+
+  字段口径（实测）：
+    SUPERDEAL_INFLOW / SUPERDEAL_OUTFLOW  超大单流入/流出
+    BIGDEAL_INFLOW   / BIGDEAL_OUTFLOW    大单流入/流出
+    主力净额 = (超大流入-超大流出) + (大流入-大流出)
+    实测平安银行 11-24: 超大 +2.69亿, 大单 -1.35亿 => 主力 +1.34亿
+    与东财当日 f62 口径一致（超大单 + 大单）。
+
+用法：
+    python3 moneyflow_history.py --date 2026-11-24 --top 20
+    python3 moneyflow_history.py --date 2026-11-24 --out /tmp/x.csv --html /tmp/x.html
+"""
+import argparse
+import csv
+import os
+import time
+from datetime import datetime
+
+import requests
+
+H = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
+     '(KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+     'Referer': 'https://data.eastmoney.com/'}
+
+DC_API = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
+REPORT = 'RPT_DMSK_TS_STOCKNEW'
+PAGE_SIZE = 500
+
+A_SHARE_TYPES = (1, 8, 9, 11)
+STOCK_DB = '/Users/whyszsy/CodeBuddy/hikyuu-project/data/stock.db'
+
+
+def board_of(code):
+    if code.startswith(('30', '301')):
+        return '创业板'
+    if code.startswith('68'):
+        return '科创板'
+    if code.startswith(('43', '83', '87', '88', '92')):
+        return '北交所'
+    return '主板'
+
+
+def limit_pct(code, name):
+    if name and 'ST' in name.upper():
+        return 5.0
+    if code.startswith(('30', '301', '68')):
+        return 20.0
+    return 10.0
+
+
+def load_whitelist(db_path=STOCK_DB):
+    """从本地 stock.db 读 A 股白名单（排除基金/债券/退市）。"""
+    if not os.path.exists(db_path):
+        return None
+    try:
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        rows = conn.execute(
+            'select code from Stock where type in (%s)' % ','.join(str(t) for t in A_SHARE_TYPES)
+        ).fetchall()
+        conn.close()
+        return set(r[0] for r in rows)
+    except Exception:
+        return None
+
+
+def fetch_day(date, page_size=PAGE_SIZE, tries=4, pause=1.2):
+    """拉取指定交易日的全市场资金流，返回 (rows, count)。
+
+    rows 为 list[dict]，已归一化字段。
+    """
+    filt = "(TRADE_DATE%3D%27{date}%27)".format(date=date)
+    out = []
+    page = 1
+    total = 0
+    while True:
+        url = ('{api}?reportName={rp}&columns=ALL&filter={f}'
+               '&pageNumber={pn}&pageSize={ps}&sortColumns=SECURITY_CODE&sortTypes=1'
+               '&source=WEB&client=WEB').format(
+            api=DC_API, rp=REPORT, f=filt, pn=page, ps=page_size)
+        data = None
+        for i in range(tries):
+            try:
+                r = requests.get(url, headers=H, timeout=25)
+                if r.status_code == 200:
+                    data = r.json()
+                    break
+            except Exception:
+                pass
+            time.sleep(pause * (i + 1))
+        if data is None:
+            break
+        res = data.get('result') or {}
+        rows = res.get('data') or []
+        if not rows:
+            break
+        total = res.get('count') or total
+        for x in rows:
+            out.append(_normalize(x))
+        if len(out) >= total:
+            break
+        page += 1
+        time.sleep(0.3)
+    return (out, total)
+
+
+def _f(v, default=None):
+    try:
+        if v is None:
+            return default
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize(x):
+    """把东财报表行归一化为统一的资金流字段。"""
+    code = (x.get('SECURITY_CODE') or '').strip()
+    name = (x.get('SECURITY_NAME_ABBR') or '').strip()
+    sup_in = _f(x.get('SUPERDEAL_INFLOW'), 0) or 0
+    sup_out = _f(x.get('SUPERDEAL_OUTFLOW'), 0) or 0
+    big_in = _f(x.get('BIGDEAL_INFLOW'), 0) or 0
+    big_out = _f(x.get('BIGDEAL_OUTFLOW'), 0) or 0
+    sup_net = sup_in - sup_out
+    big_net = big_in - big_out
+    main_net = sup_net + big_net
+    close = _f(x.get('CLOSE_PRICE'))
+    chg = _f(x.get('CHANGE_RATE'))
+    # 主力净占比：主力净额 / 成交额。报表无成交额字段，用当日总成交额近似不可行，
+    # 故改为「主力净额 / 收盘价」无意义——这里只给主力净额绝对值与占比（若有）。
+    ratio = _f(x.get('RATIO'))
+    return dict(
+        source='eastmoney', date=date_of(x), code=code, name=name,
+        board=board_of(code), limit_pct=limit_pct(code, name),
+        price=close, chg=chg, turnover=_f(x.get('TURNOVERRATE')),
+        sup_net=sup_net, big_net=big_net, main_net=main_net,
+        sup_in=sup_in, sup_out=sup_out, big_in=big_in, big_out=big_out,
+        ratio=ratio,
+        # 全单净额：无法由该报表直接得出（缺中小单），留空
+        net_all=None,
+    )
+
+
+def date_of(x):
+    d = x.get('TRADE_DATE') or ''
+    return str(d)[:10]
+
+
+CSV_FIELDS = ['排名', '代码', '名称', '板块', '收盘价', '涨跌幅%', '换手%',
+              '主力净额(万)', '超大单净额(万)', '大单净额(万)',
+              '超大单流入(万)', '超大单流出(万)', '大单流入(万)', '大单流出(万)',
+              '涨停幅度%', '是否涨停', '交易日', '数据源']
+
+
+def build_rows(rows, whitelist=None):
+    """按主力净额排序，生成输出行（含排名）。"""
+    if whitelist is not None:
+        rows = [r for r in rows if r['code'] in whitelist]
+    rows = sorted(rows, key=lambda r: r['main_net'], reverse=True)
+    out = []
+    for i, r in enumerate(rows, 1):
+        out.append({
+            '排名': i,
+            '代码': r['code'],
+            '名称': r['name'],
+            '板块': r['board'],
+            '收盘价': r['price'],
+            '涨跌幅%': round(r['chg'], 2) if r.get('chg') is not None else None,
+            '换手%': round(r['turnover'], 2) if r.get('turnover') is not None else None,
+            '主力净额(万)': round(r['main_net'] / 1e4, 1),
+            '超大单净额(万)': round(r['sup_net'] / 1e4, 1),
+            '大单净额(万)': round(r['big_net'] / 1e4, 1),
+            '超大单流入(万)': round(r['sup_in'] / 1e4, 1),
+            '超大单流出(万)': round(r['sup_out'] / 1e4, 1),
+            '大单流入(万)': round(r['big_in'] / 1e4, 1),
+            '大单流出(万)': round(r['big_out'] / 1e4, 1),
+            '涨停幅度%': r['limit_pct'],
+            '是否涨停': '是' if (r.get('chg') or 0) >= r['limit_pct'] - 0.01 else '',
+            '交易日': r['date'],
+            '数据源': 'eastmoney',
+        })
+    return out
+
+
+def write_csv(path, rows):
+    with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS, restval='', extrasaction='ignore')
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    print('CSV 已写入 %s (%d 行)' % (path, len(rows)))
+
+
+def write_html(path, date_str, inflow, outflow, total, elapsed):
+    """输出 HTML 报告：净流入 TOP 与净流出 TOP 两张表。"""
+    def esc(x):
+        return (str(x).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+
+    def num(v, digits=1):
+        return '-' if v is None else ('%.*f' % (digits, v))
+
+    def table(rows):
+        trs = []
+        for r in rows:
+            nm = r['主力净额(万)']
+            cls = 'pos' if nm > 0 else ('neg' if nm < 0 else 'flat')
+            # 单元格顺序与表头严格一致：
+            # # 代码 名称 板块 收盘价 涨跌幅 主力净额 超大单 大单 换手 涨停
+            trs.append(
+                '<tr><td class="num">%d</td><td class="mono">%s</td><td>%s</td><td class="tag">%s</td>'
+                '<td class="num">%s</td><td class="num">%s</td>'
+                '<td class="num %s">%s</td>'
+                '<td class="num %s">%s</td>'
+                '<td class="num %s">%s</td>'
+                '<td class="num">%s</td><td class="tag">%s</td></tr>'
+                % (r['排名'], esc(r['代码']), esc(r['名称']), esc(r['板块']),
+                   num(r['收盘价'], 2), num(r['涨跌幅%'], 2),
+                   cls, num(nm),
+                   'pos' if (r['超大单净额(万)'] or 0) > 0 else 'neg',
+                   num(r['超大单净额(万)']),
+                   'pos' if (r['大单净额(万)'] or 0) > 0 else 'neg',
+                   num(r['大单净额(万)']),
+                   num(r['换手%'], 2),
+                   esc(r['是否涨停'] or '')))
+        return '\n'.join(trs)
+
+    html = HTML_TPL
+    html = html.replace('{{DATE}}', date_str)
+    html = html.replace('{{TOTAL}}', '%d' % total)
+    html = html.replace('{{ELAPSED}}', '%.2f' % elapsed)
+    html = html.replace('{{GEN_TIME}}', datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+    html = html.replace('{{IN_ROWS}}', table(inflow))
+    html = html.replace('{{OUT_ROWS}}', table(outflow))
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(html)
+    print('HTML 报告已写入 %s' % path)
+
+
+HTML_TPL = """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>资金流入流出 TOP20 榜单</title><style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+background:#f6f7f9;color:#1f2328}
+h1{font-size:20px;margin:0 0 4px}
+.meta{background:#fff;border:1px solid #e3e6ea;border-radius:8px;padding:14px 16px;margin-bottom:14px;
+display:flex;flex-wrap:wrap;gap:8px 28px;font-size:13px}
+.meta b{color:#57606a;font-weight:600;margin-right:6px}
+h2{font-size:15px;margin:22px 0 10px}
+.tbl{background:#fff;border:1px solid #e3e6ea;border-radius:8px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:940px}
+th,td{padding:8px 10px;border-bottom:1px solid #eef0f3;text-align:left;white-space:nowrap}
+th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.tag{color:#57606a}
+.pos{color:#d1242f;font-weight:600}
+.neg{color:#1a7f37;font-weight:600}
+.flat{color:#8b949e}
+.note{color:#57606a;font-size:12px;margin-top:16px;line-height:1.9}
+</style></head><body>
+<h1>资金流入流出 TOP20 榜单（{{DATE}}）</h1>
+<div class="meta">
+<span><b>交易日</b>{{DATE}}</span>
+<span><b>全市场</b>{{TOTAL}} 只</span>
+<span><b>取数耗时</b>{{ELAPSED}} 秒</span>
+<span><b>生成时间</b>{{GEN_TIME}}</span>
+<span><b>数据源</b>东方财富数据中心</span>
+</div>
+<h2>主力净流入 TOP20</h2>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>换手%</th><th>涨停</th></tr></thead>
+<tbody>
+{{IN_ROWS}}
+</tbody></table></div>
+<h2>主力净流出 TOP20</h2>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>换手%</th><th>涨停</th></tr></thead>
+<tbody>
+{{OUT_ROWS}}
+</tbody></table></div>
+<p class="note">
+主力净额 = 超大单净额 + 大单净额（东财口径）；超大单/大单为流入减流出的净额。<br>
+数据源：东方财富数据中心个股资金流报表 RPT_DMSK_TS_STOCKNEW，按 TRADE_DATE 精确过滤。<br>
+「涨停」列为该股当日是否触及涨停板（按所属板块的涨停幅度判定）。
+</p>
+</body></html>
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description='历史交易日资金流 TOP20 榜单')
+    ap.add_argument('--date', required=True, help='交易日 YYYY-MM-DD')
+    ap.add_argument('--top', type=int, default=20, help='榜单条数')
+    ap.add_argument('--out', default='', help='CSV 输出路径')
+    ap.add_argument('--html', default='', help='HTML 报告输出路径')
+    ap.add_argument('--no-whitelist', action='store_true', help='不做 A 股白名单过滤')
+    args = ap.parse_args()
+
+    t0 = time.time()
+    print('拉取 %s 的全市场资金流...' % args.date)
+    rows, total = fetch_day(args.date)
+    el = time.time() - t0
+    if not rows:
+        print('未取到数据，请确认该日是否为交易日')
+        return
+    print('  取到 %d 行 (报表总数 %s), 耗时 %.2f 秒' % (len(rows), total, el))
+
+    wl = None if args.no_whitelist else load_whitelist()
+    if wl is not None:
+        before = len(rows)
+        rows = [r for r in rows if r['code'] in wl]
+        print('  A 股白名单过滤: %d -> %d 只' % (before, len(rows)))
+    else:
+        print('  未加载到本地白名单，不做过滤')
+
+    built = build_rows(rows)
+    inflow = built[:args.top]
+    outflow = list(reversed(built[-args.top:]))
+
+    print('\n=== 主力净流入 TOP%d ===' % args.top)
+    for r in inflow:
+        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%'
+              % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
+                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%']))
+    print('\n=== 主力净流出 TOP%d ===' % args.top)
+    for r in outflow:
+        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%'
+              % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
+                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%']))
+
+    if args.out:
+        write_csv(args.out, built)
+    if args.html:
+        write_html(args.html, args.date, inflow, outflow, len(rows), el)
+
+
+if __name__ == '__main__':
+    main()

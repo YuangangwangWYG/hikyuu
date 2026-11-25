@@ -24,7 +24,6 @@ import argparse
 import csv
 import os
 import sqlite3
-import sys
 import time
 from datetime import datetime, time as dtime
 
@@ -136,16 +135,27 @@ def scan_market(workers=10, top=50, whitelist=None, full=False):
 
 
 def rank(rows, top=50):
-    """按主力净额排序，取流入 TOP 与流出 TOP。"""
-    inflow = sorted(rows, key=lambda x: x['main_net'], reverse=True)[:top]
-    outflow = sorted(rows, key=lambda x: x['main_net'])[:top]
+    """按净额排序，取流入 TOP 与流出 TOP。"""
+    inflow = sorted(rows, key=lambda x: x['main_net'] or 0, reverse=True)[:top]
+    outflow = sorted(rows, key=lambda x: x['main_net'] or 0)[:top]
     return (inflow, outflow)
 
 
 def write_csv(path, rows, extra=None):
     fields = ['时间', '代码', '名称', '板块', '现价', '涨跌幅%', '主力净额(万)', '主力净占比%',
-              '超大单(万)', '大单(万)', '中单(万)', '小单(万)', '成交额(万)', '换手%', '涨停幅度%']
+              '超大单(万)', '大单(万)', '中单(万)', '小单(万)', '成交额(万)', '换手%', '涨停幅度%',
+              '口径', '数据源']
     exists = os.path.exists(path)
+    # CSV 为追加模式：若已有文件的表头与当前字段不一致（历史文件无「口径」列），
+    # 追加会造成混列，故此时改用带时间戳的新文件。
+    if exists:
+        with open(path, encoding='utf-8-sig') as f:
+            head = f.readline().strip().lstrip('\ufeff')
+        if head and head != ','.join(fields):
+            base = path[:-4] if path.endswith('.csv') else path
+            path = '%s_%s.csv' % (base, datetime.now().strftime('%Y%m%d_%H%M%S'))
+            exists = False
+            print('表头与现有文件不一致，改为写入 %s' % path)
     f = open(path, 'a', newline='', encoding='utf-8-sig')
     w = csv.DictWriter(f, fieldnames=fields, restval='', extrasaction='ignore')
     if not exists:
@@ -162,19 +172,21 @@ def write_csv(path, rows, extra=None):
             '小单(万)': round((r.get('small_net') or 0) / 1e4, 1),
             '成交额(万)': round((r.get('amount') or 0) / 1e4, 1),
             '换手%': r.get('turnover'), '涨停幅度%': r.get('limit_pct'),
+            '口径': r.get('caliber'), '数据源': r.get('src'),
         })
     f.close()
+    return path
 
 
 def print_top(title, rows, n=15):
     print('\n=== %s ===' % title)
-    print('%-3s %-7s %-9s %-6s %9s %8s %8s %9s' %
-          ('#', '代码', '名称', '板块', '主力净额(万)', '净占比%', '涨跌%', '换手%'))
+    print('%-3s %-7s %-9s %-6s %9s %8s %8s %9s %-8s' %
+          ('#', '代码', '名称', '板块', '净额(万)', '净占比%', '涨跌%', '换手%', '口径'))
     for i, r in enumerate(rows[:n], 1):
-        print('%-3d %-7s %-9s %-6s %+9.0f %8s %8s %9s' % (
+        print('%-3d %-7s %-9s %-6s %+9.0f %8s %8s %9s %-8s' % (
             i, r['code'], (r.get('name') or '')[:9], r.get('board'),
-            (r.get('main_net') or 0) / 1e4, r.get('main_ratio'),
-            r.get('chg'), r.get('turnover')))
+            (r.get('main_net') or 0) / 1e4, r.get('main_ratio') or '-',
+            r.get('chg'), r.get('turnover'), r.get('caliber') or '主力'))
 
 
 def write_html(path, inflow, outflow, source, elapsed, total, snapshot_time):
@@ -240,6 +252,10 @@ def main():
     ap.add_argument('--html', default='', help='HTML 报告输出路径')
     ap.add_argument('--once', action='store_true', help='只跑一轮')
     ap.add_argument('--no-trading-check', action='store_true', help='忽略交易时段检查')
+    ap.add_argument('--multi', action='store_true',
+                    help='使用多源融合（东财/雪球/同花顺/新浪），自动降级并标注口径')
+    ap.add_argument('--primary', default='eastmoney',
+                    help='多源融合的主源: eastmoney/xueqiu/ths/sina')
     args = ap.parse_args()
 
     if not args.once and args.interval <= 0:
@@ -259,7 +275,27 @@ def main():
     try:
         while True:
             t0 = time.time()
-            if args.codes:
+            if args.multi:
+                import moneyflow_multi as mm
+                codes = [c.strip() for c in args.codes.split(',') if c.strip()] or None
+                res = mm.get_market_flow_multi(codes=codes, primary=args.primary)
+                rows = res['rows']
+                source = res['source']
+                total = len(rows)
+                for r in rows:
+                    r['limit_pct'] = limit_pct(r['code'], r.get('name'))
+                    # 统一到既有字段：主力口径优先，缺失时退回全单口径并标注
+                    r['main_net'] = r.get('net_main') if r.get('net_main') is not None \
+                        else r.get('net_all')
+                    r['main_ratio'] = r.get('net_ratio')
+                    r['caliber'] = r.get('caliber')
+                el = time.time() - t0
+                args.multi_ok = res['realtime']
+                if res.get('warning'):
+                    print('\n[多源融合警告] %s' % res['warning'])
+                print('[多源融合] 各源贡献: %s | 熔断状态: %s'
+                      % (res['sources'], mm.get_source_status()))
+            elif args.codes:
                 codes = [c.strip() for c in args.codes.split(',') if c.strip()]
                 snap = mf.get_sina_snapshot_all_fast(workers=args.workers)
                 rows = [snap[c] for c in codes if c in snap]
@@ -268,17 +304,23 @@ def main():
                     r['board'] = board_of(r['code'])
                     r['limit_pct'] = limit_pct(r['code'], r.get('name'))
                 total = len(rows)
+                el = time.time() - t0
             else:
                 rows, source, _ = scan_market(workers=args.workers, top=args.top,
                                               whitelist=whitelist, full=args.full)
                 total = len(rows)
-            el = time.time() - t0
+                el = time.time() - t0
 
             if not rows:
                 print('%s 本轮无数据，跳过' % ts())
             else:
                 inflow, outflow = rank(rows, args.top)
-                if source != 'eastmoney':
+                if args.multi:
+                    # 多源模式：实时性由各源的实时性决定，与主源名无关
+                    rt = '盘中实时' if args.multi_ok else '非盘中实时（已退化为昨收快照）'
+                    print('\n%s 全市场 %d 只 | 源=%s（%s） | 耗时 %.2f 秒 (%d 只/秒)'
+                          % (ts(), total, source, rt, el, int(total / el) if el else 0))
+                elif source != 'eastmoney':
                     print('\n%s 全市场 %d 只 | 源=%s（非盘中实时！东财被限流，已回退新浪昨收快照）'
                           ' | 耗时 %.2f 秒' % (ts(), total, source, el))
                 else:
@@ -286,7 +328,7 @@ def main():
                         ts(), total, source, el, int(total / el) if el else 0))
                 print_top('主力净流入 TOP%d' % len(inflow), inflow)
                 print_top('主力净流出 TOP%d' % len(outflow), outflow)
-                write_csv(csv_path, inflow + outflow)
+                csv_path = write_csv(csv_path, inflow + outflow)
                 if args.html:
                     write_html(args.html, inflow, outflow, source, el, total, ts())
                 # 涨停且主力大幅流入的异动（事前可识别的强势信号）
