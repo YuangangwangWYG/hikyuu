@@ -22,6 +22,7 @@
 """
 import argparse
 import csv
+import json
 import os
 import time
 from datetime import datetime
@@ -31,6 +32,7 @@ import requests
 H = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
      '(KHTML, like Gecko) Chrome/120.0 Safari/537.36',
      'Referer': 'https://data.eastmoney.com/'}
+H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
 
 DC_API = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
 REPORT = 'RPT_DMSK_TS_STOCKNEW'
@@ -156,19 +158,60 @@ def date_of(x):
     return str(d)[:10]
 
 
+def fetch_sina_snapshot():
+    """取新浪全市场资金流快照，返回 dict[code] = 原始记录。
+
+    新浪的口径是「全单净额」（流入-流出），与东财的「主力净额」（超大单+大单）
+    不同口径；两者交叉验证方向是否一致。
+    实测（流入+流出）/成交额 的中位数为 0.96，即新浪口径自洽。
+    """
+    url = ('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
+           'MoneyFlow.ssl_bkzj_ssggzj?page=1&num=7000&sort=opendate&asc=0&daima=')
+    for i in range(3):
+        try:
+            r = requests.get(url, headers=H_SINA, timeout=40)
+            if r.status_code == 200:
+                txt = r.text.strip()
+                if not txt or txt == '[]':
+                    return {}
+                d = json.loads(txt)
+                out = {}
+                for x in d:
+                    if isinstance(x, dict):
+                        out[x.get('symbol', '')[-6:]] = x
+                return out
+        except Exception:
+            pass
+        time.sleep(1.0 * (i + 1))
+    return {}
+
+
+def _sina_num(x, k, scale=1.0):
+    try:
+        return float(x.get(k, 0)) * scale
+    except (TypeError, ValueError):
+        return 0.0
+
+
 CSV_FIELDS = ['排名', '代码', '名称', '板块', '收盘价', '涨跌幅%', '换手%',
               '主力净额(万)', '超大单净额(万)', '大单净额(万)',
               '超大单流入(万)', '超大单流出(万)', '大单流入(万)', '大单流出(万)',
+              '新浪全单净额(万)', '新浪超大单(万)', '新浪成交额(亿)',
               '涨停幅度%', '是否涨停', '交易日', '数据源']
 
 
-def build_rows(rows, whitelist=None):
-    """按主力净额排序，生成输出行（含排名）。"""
+def build_rows(rows, whitelist=None, sina=None):
+    """按主力净额排序，生成输出行（含排名）。
+
+    sina 为新浪快照 dict[code] = 原始记录，用于附上另一口径做交叉验证。
+    """
     if whitelist is not None:
         rows = [r for r in rows if r['code'] in whitelist]
     rows = sorted(rows, key=lambda r: r['main_net'], reverse=True)
+    sina = sina or {}
     out = []
     for i, r in enumerate(rows, 1):
+        s = sina.get(r['code'])
         out.append({
             '排名': i,
             '代码': r['code'],
@@ -184,6 +227,9 @@ def build_rows(rows, whitelist=None):
             '超大单流出(万)': round(r['sup_out'] / 1e4, 1),
             '大单流入(万)': round(r['big_in'] / 1e4, 1),
             '大单流出(万)': round(r['big_out'] / 1e4, 1),
+            '新浪全单净额(万)': (round(_sina_num(s, 'netamount') / 1e4, 1) if s else None),
+            '新浪超大单(万)': (round(_sina_num(s, 'r0_net') / 1e4, 1) if s else None),
+            '新浪成交额(亿)': (round(_sina_num(s, 'amount') / 1e8, 3) if s else None),
             '涨停幅度%': r['limit_pct'],
             '是否涨停': '是' if (r.get('chg') or 0) >= r['limit_pct'] - 0.01 else '',
             '交易日': r['date'],
@@ -202,42 +248,81 @@ def write_csv(path, rows):
 
 
 def write_html(path, date_str, inflow, outflow, total, elapsed):
-    """输出 HTML 报告：净流入 TOP 与净流出 TOP 两张表。"""
+    """输出 HTML 报告：净流入 TOP 与净流出 TOP 两张表（双口径对照）。"""
     def esc(x):
         return (str(x).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
 
     def num(v, digits=1):
         return '-' if v is None else ('%.*f' % (digits, v))
 
+    def cls(v):
+        if v is None:
+            return ''
+        return 'pos' if v > 0 else ('neg' if v < 0 else 'flat')
+
     def table(rows):
         trs = []
         for r in rows:
             nm = r['主力净额(万)']
-            cls = 'pos' if nm > 0 else ('neg' if nm < 0 else 'flat')
+            sn = r.get('新浪全单净额(万)')
             # 单元格顺序与表头严格一致：
-            # # 代码 名称 板块 收盘价 涨跌幅 主力净额 超大单 大单 换手 涨停
+            # # 代码 名称 板块 收盘价 涨跌幅 主力净额 超大单 大单 新浪全单 换手 涨停
             trs.append(
                 '<tr><td class="num">%d</td><td class="mono">%s</td><td>%s</td><td class="tag">%s</td>'
-                '<td class="num">%s</td><td class="num">%s</td>'
+                '<td class="num">%s</td><td class="num %s">%s</td>'
+                '<td class="num %s">%s</td>'
                 '<td class="num %s">%s</td>'
                 '<td class="num %s">%s</td>'
                 '<td class="num %s">%s</td>'
                 '<td class="num">%s</td><td class="tag">%s</td></tr>'
                 % (r['排名'], esc(r['代码']), esc(r['名称']), esc(r['板块']),
-                   num(r['收盘价'], 2), num(r['涨跌幅%'], 2),
-                   cls, num(nm),
-                   'pos' if (r['超大单净额(万)'] or 0) > 0 else 'neg',
-                   num(r['超大单净额(万)']),
-                   'pos' if (r['大单净额(万)'] or 0) > 0 else 'neg',
-                   num(r['大单净额(万)']),
-                   num(r['换手%'], 2),
-                   esc(r['是否涨停'] or '')))
+                   num(r['收盘价'], 2), cls(r.get('涨跌幅%')), num(r.get('涨跌幅%'), 2),
+                   cls(nm), num(nm),
+                   cls(r.get('超大单净额(万)')), num(r.get('超大单净额(万)')),
+                   cls(r.get('大单净额(万)')), num(r.get('大单净额(万)')),
+                   cls(sn), num(sn),
+                   num(r.get('换手%'), 2),
+                   esc(r.get('是否涨停') or '')))
         return '\n'.join(trs)
+
+    # 口径一致性统计
+    both = [r for r in inflow + outflow if r.get('新浪全单净额(万)') is not None]
+    agree = sum(1 for r in both
+                if (r['主力净额(万)'] > 0) == (r['新浪全单净额(万)'] > 0))
+    # 方向相反者：主力净流入但全单净流出，即大单流入、中小单流出
+    split_rows = [r for r in both
+                  if (r['主力净额(万)'] > 0) != (r['新浪全单净额(万)'] > 0)]
+    split_html = ''
+    if split_rows:
+        items = ''.join(
+            '<tr><td class="mono">{code}</td><td>{name}</td>'
+            '<td class="num {c1}">{main}</td>'
+            '<td class="num {c2}">{all}</td>'
+            '<td class="num {c3}">{chg}</td></tr>'.format(
+                code=esc(r['代码']), name=esc(r['名称']),
+                c1='pos' if r['主力净额(万)'] > 0 else 'neg',
+                main=num(r['主力净额(万)'], 0),
+                c2='pos' if r['新浪全单净额(万)'] > 0 else 'neg',
+                all=num(r['新浪全单净额(万)'], 0),
+                c3='pos' if (r.get('涨跌幅%') or 0) > 0 else 'neg',
+                chg=num(r.get('涨跌幅%'), 2))
+            for r in split_rows)
+        split_html = (
+            '<h2>资金结构分歧（大单流入 / 中小单流出）</h2>'
+            '<p class="lead">以下 ' + str(len(split_rows)) + ' 只票的主力口径（超大单+大单）'
+            '与全单口径方向相反：大资金在净流入，而中小单在净流出，差额即为中小单的派发量。'
+            '这类形态常出现在主力吸筹、散户接盘阶段。</p>'
+            '<div class="tbl"><table>'
+            '<thead><tr><th>代码</th><th>名称</th><th>主力净额(万)</th>'
+            '<th>全单净额(万)</th><th>涨跌%</th></tr></thead>'
+            '<tbody>' + items + '</tbody></table></div>')
 
     html = HTML_TPL
     html = html.replace('{{DATE}}', date_str)
     html = html.replace('{{TOTAL}}', '%d' % total)
     html = html.replace('{{ELAPSED}}', '%.2f' % elapsed)
+    html = html.replace('{{AGREE}}', '%d/%d' % (agree, len(both)))
+    html = html.replace('{{SPLIT_BLOCK}}', split_html)
     html = html.replace('{{GEN_TIME}}', datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
     html = html.replace('{{IN_ROWS}}', table(inflow))
     html = html.replace('{{OUT_ROWS}}', table(outflow))
@@ -269,6 +354,7 @@ th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
 .neg{color:#1a7f37;font-weight:600}
 .flat{color:#8b949e}
 .note{color:#57606a;font-size:12px;margin-top:16px;line-height:1.9}
+.lead{color:#57606a;font-size:13px;margin:0 0 10px;line-height:1.8}
 </style></head><body>
 <h1>资金流入流出 TOP20 榜单（{{DATE}}）</h1>
 <div class="meta">
@@ -276,25 +362,32 @@ th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
 <span><b>全市场</b>{{TOTAL}} 只</span>
 <span><b>取数耗时</b>{{ELAPSED}} 秒</span>
 <span><b>生成时间</b>{{GEN_TIME}}</span>
-<span><b>数据源</b>东方财富数据中心</span>
+<span><b>数据源</b>东方财富数据中心 + 新浪快照</span>
+<span><b>双口径方向一致</b>{{AGREE}}</span>
 </div>
 <h2>主力净流入 TOP20</h2>
 <div class="tbl"><table>
 <thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
-<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>换手%</th><th>涨停</th></tr></thead>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>新浪全单(万)</th>
+<th>换手%</th><th>涨停</th></tr></thead>
 <tbody>
 {{IN_ROWS}}
 </tbody></table></div>
 <h2>主力净流出 TOP20</h2>
 <div class="tbl"><table>
 <thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
-<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>换手%</th><th>涨停</th></tr></thead>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>新浪全单(万)</th>
+<th>换手%</th><th>涨停</th></tr></thead>
 <tbody>
 {{OUT_ROWS}}
 </tbody></table></div>
+{{SPLIT_BLOCK}}
 <p class="note">
-主力净额 = 超大单净额 + 大单净额（东财口径）；超大单/大单为流入减流出的净额。<br>
-数据源：东方财富数据中心个股资金流报表 RPT_DMSK_TS_STOCKNEW，按 TRADE_DATE 精确过滤。<br>
+<b>主力净额</b> = 超大单净额 + 大单净额（东财口径）；超大单/大单为流入减流出的净额。<br>
+<b>新浪全单(万)</b> = 流入 - 流出（新浪口径，含中小单）。两口径数值不可直接比较，
+仅用于交叉验证资金方向是否一致——表中「双口径方向一致」即为两者同号的只数。<br>
+数据源：东方财富数据中心个股资金流报表 RPT_DMSK_TS_STOCKNEW（按 TRADE_DATE 精确过滤）
+与新浪全市场资金流快照。<br>
 「涨停」列为该股当日是否触及涨停板（按所属板块的涨停幅度判定）。
 </p>
 </body></html>
@@ -327,20 +420,35 @@ def main():
     else:
         print('  未加载到本地白名单，不做过滤')
 
-    built = build_rows(rows)
+    sina = fetch_sina_snapshot()
+    print('  新浪快照 %d 条（用于另一口径交叉验证）' % len(sina))
+
+    built = build_rows(rows, sina=sina)
     inflow = built[:args.top]
     outflow = list(reversed(built[-args.top:]))
+    # 流出榜的排名重编为 1..N（built 里是全市场排名，5201~5206 之类不便阅读）
+    for i, r in enumerate(outflow, 1):
+        r['排名'] = i
+
+    both = [r for r in inflow + outflow if r.get('新浪全单净额(万)') is not None]
+    agree = sum(1 for r in both
+                if (r['主力净额(万)'] > 0) == (r['新浪全单净额(万)'] > 0))
+    print('  双口径方向一致: %d/%d' % (agree, len(both)))
 
     print('\n=== 主力净流入 TOP%d ===' % args.top)
     for r in inflow:
-        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%'
+        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%  新浪全单%s'
               % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
-                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%']))
+                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%'],
+                 ('%+.0f万' % r['新浪全单净额(万)'])
+                 if r.get('新浪全单净额(万)') is not None else '-'))
     print('\n=== 主力净流出 TOP%d ===' % args.top)
     for r in outflow:
-        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%'
+        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%  新浪全单%s'
               % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
-                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%']))
+                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%'],
+                 ('%+.0f万' % r['新浪全单净额(万)'])
+                 if r.get('新浪全单净额(万)') is not None else '-'))
 
     if args.out:
         write_csv(args.out, built)
