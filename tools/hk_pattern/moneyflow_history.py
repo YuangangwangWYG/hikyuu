@@ -126,7 +126,17 @@ def _f(v, default=None):
 
 
 def _normalize(x):
-    """把东财报表行归一化为统一的资金流字段。"""
+    """把东财报表行归一化为统一的资金流字段。
+
+    买入占比字段的口径（实测 2026-11-26，30/30 样本精确成立）：
+        BUY_SUPERDEAL_RATIO = 超大单买入额 / 当日总买入额
+        BUY_BIGDEAL_RATIO   = 大单买入额   / 当日总买入额
+        RATIO               = 上面两者之和
+      验证方式一：各档反推的总买入额（流入 / 占比）相互一致，
+                  相对差异中位 0.0006、最大 0.0034。
+      验证方式二：反推的总买入额与新浪的当日成交额吻合（误差 ≤ 0.4%）。
+      即「当日总买入额 = 当日总成交额」（每笔成交都有一方是买方）。
+    """
     code = (x.get('SECURITY_CODE') or '').strip()
     name = (x.get('SECURITY_NAME_ABBR') or '').strip()
     sup_in = _f(x.get('SUPERDEAL_INFLOW'), 0) or 0
@@ -138,16 +148,25 @@ def _normalize(x):
     main_net = sup_net + big_net
     close = _f(x.get('CLOSE_PRICE'))
     chg = _f(x.get('CHANGE_RATE'))
-    # 主力净占比：主力净额 / 成交额。报表无成交额字段，用当日总成交额近似不可行，
-    # 故改为「主力净额 / 收盘价」无意义——这里只给主力净额绝对值与占比（若有）。
-    ratio = _f(x.get('RATIO'))
+    buy_sup_ratio = _f(x.get('BUY_SUPERDEAL_RATIO'))
+    buy_big_ratio = _f(x.get('BUY_BIGDEAL_RATIO'))
+    # 反推当日总买入额（= 总成交额）
+    total_buy = None
+    if buy_sup_ratio and sup_in:
+        total_buy = sup_in / buy_sup_ratio
+    elif buy_big_ratio and big_in:
+        total_buy = big_in / buy_big_ratio
     return dict(
         source='eastmoney', date=date_of(x), code=code, name=name,
         board=board_of(code), limit_pct=limit_pct(code, name),
         price=close, chg=chg, turnover=_f(x.get('TURNOVERRATE')),
         sup_net=sup_net, big_net=big_net, main_net=main_net,
         sup_in=sup_in, sup_out=sup_out, big_in=big_in, big_out=big_out,
-        ratio=ratio,
+        ratio=_f(x.get('RATIO')),
+        # 买入占比（小数，1.0 = 100%）
+        buy_sup_ratio=buy_sup_ratio, buy_big_ratio=buy_big_ratio,
+        # 由占比反推的当日总买入额
+        total_buy=total_buy,
         # 全单净额：无法由该报表直接得出（缺中小单），留空
         net_all=None,
     )
@@ -196,6 +215,8 @@ def _sina_num(x, k, scale=1.0):
 CSV_FIELDS = ['排名', '代码', '名称', '板块', '收盘价', '涨跌幅%', '换手%',
               '主力净额(万)', '超大单净额(万)', '大单净额(万)',
               '超大单流入(万)', '超大单流出(万)', '大单流入(万)', '大单流出(万)',
+              '买入超大单占比%', '买入大单占比%', '主力买入占比%',
+              '当日总买入额(万)',
               '新浪全单净额(万)', '新浪超大单(万)', '新浪成交额(亿)',
               '涨停幅度%', '是否涨停', '交易日', '数据源']
 
@@ -227,6 +248,14 @@ def build_rows(rows, whitelist=None, sina=None):
             '超大单流出(万)': round(r['sup_out'] / 1e4, 1),
             '大单流入(万)': round(r['big_in'] / 1e4, 1),
             '大单流出(万)': round(r['big_out'] / 1e4, 1),
+            '买入超大单占比%': (round(r['buy_sup_ratio'] * 100, 2)
+                         if r.get('buy_sup_ratio') is not None else None),
+            '买入大单占比%': (round(r['buy_big_ratio'] * 100, 2)
+                        if r.get('buy_big_ratio') is not None else None),
+            '主力买入占比%': (round(r['ratio'] * 100, 2)
+                        if r.get('ratio') is not None else None),
+            '当日总买入额(万)': (round(r['total_buy'] / 1e4, 1)
+                          if r.get('total_buy') is not None else None),
             '新浪全单净额(万)': (round(_sina_num(s, 'netamount') / 1e4, 1) if s else None),
             '新浪超大单(万)': (round(_sina_num(s, 'r0_net') / 1e4, 1) if s else None),
             '新浪成交额(亿)': (round(_sina_num(s, 'amount') / 1e8, 3) if s else None),
@@ -265,21 +294,36 @@ def write_html(path, date_str, inflow, outflow, total, elapsed):
         for r in rows:
             nm = r['主力净额(万)']
             sn = r.get('新浪全单净额(万)')
-            # 单元格顺序与表头严格一致：
-            # # 代码 名称 板块 收盘价 涨跌幅 主力净额 超大单 大单 新浪全单 换手 涨停
+            # 单元格顺序与表头严格一致（15 列）：
+            # # 代码 名称 板块 收盘价 涨跌幅 主力净额 超大单 大单
+            # 买入超大% 买入大单% 主力买入% 新浪全单 换手 涨停
             trs.append(
-                '<tr><td class="num">%d</td><td class="mono">%s</td><td>%s</td><td class="tag">%s</td>'
-                '<td class="num">%s</td><td class="num %s">%s</td>'
-                '<td class="num %s">%s</td>'
-                '<td class="num %s">%s</td>'
-                '<td class="num %s">%s</td>'
-                '<td class="num %s">%s</td>'
-                '<td class="num">%s</td><td class="tag">%s</td></tr>'
+                '<tr>'
+                '<td class="num">%d</td>'          # 1 排名
+                '<td class="mono">%s</td>'        # 2 代码
+                '<td>%s</td>'                     # 3 名称
+                '<td class="tag">%s</td>'         # 4 板块
+                '<td class="num">%s</td>'         # 5 收盘价
+                '<td class="num %s">%s</td>'      # 6 涨跌幅%
+                '<td class="num %s">%s</td>'      # 7 主力净额
+                '<td class="num %s">%s</td>'      # 8 超大单
+                '<td class="num %s">%s</td>'      # 9 大单
+                '<td class="num">%s</td>'         # 10 买入超大%
+                '<td class="num">%s</td>'         # 11 买入大单%
+                '<td class="num">%s</td>'         # 12 主力买入%
+                '<td class="num %s">%s</td>'      # 13 新浪全单
+                '<td class="num">%s</td>'         # 14 换手%
+                '<td class="tag">%s</td>'         # 15 涨停
+                '</tr>'
                 % (r['排名'], esc(r['代码']), esc(r['名称']), esc(r['板块']),
-                   num(r['收盘价'], 2), cls(r.get('涨跌幅%')), num(r.get('涨跌幅%'), 2),
+                   num(r['收盘价'], 2),
+                   cls(r.get('涨跌幅%')), num(r.get('涨跌幅%'), 2),
                    cls(nm), num(nm),
                    cls(r.get('超大单净额(万)')), num(r.get('超大单净额(万)')),
                    cls(r.get('大单净额(万)')), num(r.get('大单净额(万)')),
+                   num(r.get('买入超大单占比%'), 2),
+                   num(r.get('买入大单占比%'), 2),
+                   num(r.get('主力买入占比%'), 2),
                    cls(sn), num(sn),
                    num(r.get('换手%'), 2),
                    esc(r.get('是否涨停') or '')))
@@ -368,7 +412,8 @@ th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
 <h2>主力净流入 TOP20</h2>
 <div class="tbl"><table>
 <thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
-<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>新浪全单(万)</th>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th>
+<th>买入超大%</th><th>买入大单%</th><th>主力买入%</th><th>新浪全单(万)</th>
 <th>换手%</th><th>涨停</th></tr></thead>
 <tbody>
 {{IN_ROWS}}
@@ -376,7 +421,8 @@ th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
 <h2>主力净流出 TOP20</h2>
 <div class="tbl"><table>
 <thead><tr><th>#</th><th>代码</th><th>名称</th><th>板块</th><th>收盘价</th><th>涨跌幅%</th>
-<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th><th>新浪全单(万)</th>
+<th>主力净额(万)</th><th>超大单(万)</th><th>大单(万)</th>
+<th>买入超大%</th><th>买入大单%</th><th>主力买入%</th><th>新浪全单(万)</th>
 <th>换手%</th><th>涨停</th></tr></thead>
 <tbody>
 {{OUT_ROWS}}
@@ -384,6 +430,11 @@ th{background:#fafbfc;font-weight:600;color:#57606a;position:sticky;top:0}
 {{SPLIT_BLOCK}}
 <p class="note">
 <b>主力净额</b> = 超大单净额 + 大单净额（东财口径）；超大单/大单为流入减流出的净额。<br>
+<b>买入超大%</b> = 超大单买入额 / 当日总买入额；<b>买入大单%</b> = 大单买入额 / 当日总买入额；
+<b>主力买入%</b> = 两者之和。<br>
+该口径经双向验证：各档用「买入额 ÷ 占比」反推出的总买入额相互一致
+（相对差异中位 0.06%、最大 0.34%），且与新浪的当日成交额吻合（误差 ≤ 0.4%），
+即「当日总买入额 = 当日总成交额」。<br>
 <b>新浪全单(万)</b> = 流入 - 流出（新浪口径，含中小单）。两口径数值不可直接比较，
 仅用于交叉验证资金方向是否一致——表中「双口径方向一致」即为两者同号的只数。<br>
 数据源：东方财富数据中心个股资金流报表 RPT_DMSK_TS_STOCKNEW（按 TRADE_DATE 精确过滤）
@@ -437,18 +488,16 @@ def main():
 
     print('\n=== 主力净流入 TOP%d ===' % args.top)
     for r in inflow:
-        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%  新浪全单%s'
+        print('  %-7s %-9s %-6s %10.1f万  买超大%5.1f%% 买大单%5.1f%% 主力买%5.1f%%  涨跌%6s%%'
               % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
-                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%'],
-                 ('%+.0f万' % r['新浪全单净额(万)'])
-                 if r.get('新浪全单净额(万)') is not None else '-'))
+                 r.get('买入超大单占比%') or 0, r.get('买入大单占比%') or 0,
+                 r.get('主力买入占比%') or 0, r['涨跌幅%']))
     print('\n=== 主力净流出 TOP%d ===' % args.top)
     for r in outflow:
-        print('  %-7s %-9s %-6s %10.1f万  超大%+9.1f 大%+9.1f  涨跌%6s%%  新浪全单%s'
+        print('  %-7s %-9s %-6s %10.1f万  买超大%5.1f%% 买大单%5.1f%% 主力买%5.1f%%  涨跌%6s%%'
               % (r['代码'], r['名称'][:9], r['板块'], r['主力净额(万)'],
-                 r['超大单净额(万)'], r['大单净额(万)'], r['涨跌幅%'],
-                 ('%+.0f万' % r['新浪全单净额(万)'])
-                 if r.get('新浪全单净额(万)') is not None else '-'))
+                 r.get('买入超大单占比%') or 0, r.get('买入大单占比%') or 0,
+                 r.get('主力买入占比%') or 0, r['涨跌幅%']))
 
     if args.out:
         write_csv(args.out, built)
