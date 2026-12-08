@@ -147,3 +147,17 @@ wget-*
 hikyuu/cpp/i18n/zh_CN/hikyuu_plugin.mo
 soft_copyright_application
 compile_commands.json
+
+# 量化研究工具（tools/hk_pattern）生成的研究产物。
+# 仓库根目录下的 CSV / HTML 均为研究脚本的输出（可随时重新生成），
+# 不入库以避免仓库膨胀与提交噪声。逐日逐股明细 CSV 体量在 100MB 以上。
+# 本规则只影响根目录，子目录（hikyuu_cpp/、hikyuu/examples/ 等）不受影响。
+# 如确需入库某个根目录文件，用 git add -f 强制添加。
+/*.csv
+/*.html
+
+# 示例脚本运行产生的输出（可重新生成）
+/hikyuu/examples/batch_backtest_hs300.csv
+/hikyuu/examples/batch_backtest_hs300.png
+/hikyuu/examples/backtest_equity_curve.png
+/hikyuu/examples/backtest_equity_curve_*.png
