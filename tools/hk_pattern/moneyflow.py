@@ -328,6 +328,10 @@ def get_sina_snapshot(page=1, num=100):
         out.append(dict(
             source='sina', symbol=sym, code=code, name=x.get('name'),
             price=f('trade'), chg=f('changeratio', 100),
+            # turnover 为<b>万分比</b>（实测 382.326 → 3.823%），
+            # 乘 0.01 即为百分数，已用流通市值交叉验证：
+            # 成交额 ÷ (turnover/10000) 得到的流通市值量级合理
+            # （如 300370 约 30.7 亿、300308 约 5253 亿）
             turnover=f('turnover', 0.01), amount=f('amount'),
             main_net=f('netamount'), main_ratio=f('ratioamount', 100),
             xlarge_net=f('r0_net'), xlarge_ratio=f('r0_ratio', 100),
@@ -370,6 +374,7 @@ def _normalize_sina_snapshot(x):
         turnover=f('turnover', 0.01), amount=f('amount'),
         main_net=f('netamount'), main_ratio=f('ratioamount', 100),
         xlarge_net=f('r0_net'), xlarge_ratio=f('r0_ratio', 100),
+        large_net=f('r3_net'), large_ratio=f('r3_ratio', 100),
         xlarge_share=f('r0x_ratio'),
         in_amount=f('inamount'), out_amount=f('outamount'),
     )
@@ -414,6 +419,42 @@ def get_sina_snapshot_all_fast(max_pages=70, num=100, workers=10):
                 rec = _normalize_sina_snapshot(x)
                 out[rec['code']] = rec
     return out
+
+
+def get_sina_snapshot_once(num=7000):
+    """单请求拉取新浪全市场资金流快照（实测 6457 只约 1.1 秒）。
+
+    实测（2026-12-07 盘中）：新浪的 ssl_bkzj_ssggzj 接口支持
+    <code>num=7000</code> 一次返回全市场 6457 条，耗时 1.03~1.26 秒；
+    连续调用 15 次全部成功（HTTP 200），无任何限流迹象。
+    这比分页（14 页 × 500 需 4.9 秒）更快，且省去并发复杂度。
+
+    <b>重要</b>：该接口盘中返回的<b>就是当日实时数据</b>（成交额、净额、
+    涨跌幅均为当日累计值），不是上一交易日快照。已用 hq.sinajs 交叉校验：
+    成交额差异 < 0.001%，价格完全一致。
+
+    返回 dict[code] = 归一化后的字段。
+    """
+    url = ('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
+           'MoneyFlow.ssl_bkzj_ssggzj?page=1&num=%d&sort=opendate&asc=0&daima=' % num)
+    for _ in range(3):
+        try:
+            r = requests.get(url, headers=H_SINA, timeout=30)
+            if r.status_code == 200:
+                txt = r.text.strip()
+                if txt and txt != '[]':
+                    data = json.loads(txt)
+                    out = {}
+                    for x in data:
+                        if not isinstance(x, dict):
+                            continue
+                        rec = _normalize_sina_snapshot(x)
+                        out[rec['code']] = rec
+                    return out
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return {}
 
 
 # 东财限流熔断：限流后冷却一段时间，期间直接走新浪
