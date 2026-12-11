@@ -53,7 +53,8 @@ SINA_HQ = 'https://hq.sinajs.cn/list=%s'
 
 FIELDS = ['时间', '代码', '名称', '现价', '昨收', '涨跌%', '成交量(手)', '成交额(万)',
           '实时换手率%', '昨日换手率%', '换手进度%', '量比(占昨量)%', '量比(占5日均量)%',
-          '全单净额(万)', '净额占成交额%', '阶段']
+          '全单净额(万)', '净额占成交额%', '阶段',
+          '是否已撮合', '买一价', '买一量(股)', '卖一价', '卖一量(股)', '快照为昨日数据']
 
 
 def em_secid(code):
@@ -109,26 +110,61 @@ def load_prev_baseline(code, data_dir=DATA):
             vo = d['transCount'].astype(float)
             prev_vol = float(vo[-1])
             avg5 = float(vo[-5:].mean()) if n >= 5 else prev_vol
+            cl = d['closePrice'].astype(float) / 1000.0
             return dict(prev_vol=prev_vol, avg5_vol=avg5,
                         h5_date=str(int(d['datetime'][-1]))[:8],
-                        h5_close=float(d['closePrice'][-1]) / 1000.0,
+                        h5_close=float(cl[-1]),
+                        h5_prev_close=float(cl[-2]) if n >= 2 else None,
+                        # H5 末日涨跌幅（%），用于判定快照是否为昨日数据
+                        h5_chg=(float(cl[-1] / cl[-2] - 1) * 100)
+                        if n >= 2 and cl[-2] else None,
                         free_shares=None)
     return None
 
 
-def estimate_free_shares(snap_row, vol_hand):
-    """由当日快照反推流通股本（手）。
+def snapshot_is_stale(snap_row, base):
+    """判断资金流快照是否为<b>上一交易日</b>的冻结数据。
+
+    竞价阶段（9:15~9:25）与开盘前，快照返回的仍是上一交易日的成交额/
+    换手率/资金流（当日尚无成交）。若拿它去反推流通股本，会把
+    「昨日的量」与「今天的竞价量」混在一起，得出错误的股本。
+
+    判定依据：快照的涨跌幅与 H5 末日的涨跌幅一致 → 快照仍是昨日的。
+    """
+    if not snap_row or not base:
+        return False
+    h5_chg = base.get('h5_chg')
+    snap_chg = snap_row.get('chg')
+    if h5_chg is None or snap_chg is None:
+        return False
+    # 幅度接近即视为同一交易日（容忍数据源精度差异）
+    return abs(snap_chg - h5_chg) < 0.05
+
+
+def estimate_free_shares(snap_row, vol_hand, stale=False, prev_vol=None):
+    """由快照反推流通股本（手）。
 
     新浪 turnover 原始值为<b>万分比</b>（实测 886.703 → 8.867%），
     fetch_sina_snapshot 已换算为<b>百分数</b>，故：
     换手率(小数) = turnover/100 = 成交量 ÷ 流通股本
     → 流通股本(手) = 成交量(手) ÷ (turnover/100)
-    流通股本是常量，用当日值反推与昨日值等价。
+
+    <b>关键</b>：成交量的口径必须与 turnover 的口径<b>同属一日</b>。
+    竞价阶段快照仍是昨日数据，若拿「今日竞价量」除以「昨日换手率」，
+    得到的股本会偏小数十倍（实测 600712 偏差 41 倍），
+    进而使换手率与换手进度全部失真。
     """
-    if not snap_row or not vol_hand:
+    if not snap_row or not snap_row.get('turnover'):
         return None
-    turn = snap_row.get('turnover')
-    if not turn or turn <= 0:
+    turn = snap_row['turnover']
+    if turn <= 0:
+        return None
+    if stale:
+        # 快照是昨日的 → 必须配昨日全天成交量
+        if not prev_vol:
+            return None
+        return prev_vol / (turn / 100.0)
+    if not vol_hand:
         return None
     return vol_hand / (turn / 100.0)
 
@@ -197,6 +233,12 @@ def fetch_hq(codes, tries=3):
                 out[sym[-6:]] = dict(name=p[0], prev_close=prev, price=now,
                                      vol_shares=int(float(p[8])) if p[8] else 0,
                                      amount=float(p[9]) if p[9] else 0.0,
+                                     # 买一/卖一：竞价撮合前当前价为 0，
+                                     # 此时买一价/卖一价即虚拟竞价价
+                                     bid_price=float(p[11]) if p[11] else None,
+                                     bid_vol=int(float(p[10])) if p[10] else 0,
+                                     ask_price=float(p[21]) if p[21] else None,
+                                     ask_vol=int(float(p[20])) if p[20] else 0,
                                      date=p[30], time=p[31])
             if out:
                 return out
@@ -265,6 +307,8 @@ def fetch_sina_snapshot(codes, tries=3):
                                 return None
                         out[code] = dict(
                             name=x.get('name'),
+                            # 涨跌幅（小数，0.03 = 3%）：用于判定快照是否为昨日数据
+                            chg=f('changeratio', 100),
                             # turnover 原始值为<b>万分比</b>（实测 886.703 → 8.867%），
                             # ×0.01 换算为百分数
                             turnover=f('turnover', 0.01),
@@ -292,23 +336,32 @@ def collect(code, names, snap=None):
     s = snap.get(code) or {}
     base = load_prev_baseline(code)
 
+    # 竞价未撮合时新浪的当前价为 0（9:15~9:25 撮合前），
+    # 此时用「买一价/卖一价」代表虚拟竞价价，不能因 price=0 就丢弃整轮数据。
     price = hq.get('price') or ul.get('price')
     prev = ul.get('prev_close') or hq.get('prev_close')
+    bid_price = hq.get('bid_price')
+    ask_price = hq.get('ask_price')
+    auction_price = price or bid_price or ask_price
     # 竞价量：优先新浪（股→手），回退东财逐笔（已是手）
     vol_hand = None
     if hq.get('vol_shares'):
         vol_hand = hq['vol_shares'] / 100.0
     if not vol_hand and det:
         vol_hand = det['vol']
-    if not price:
+    if not auction_price:
         return None
-    chg = ((price / prev - 1) * 100) if (price and prev) else None
+    # 用竞价价计算涨跌幅（撮合前用虚拟竞价价）
+    chg = ((auction_price / prev - 1) * 100) if (auction_price and prev) else None
     vr_prev = (vol_hand / base['prev_vol'] * 100) if (vol_hand and base and base['prev_vol']) else None
     vr_avg5 = (vol_hand / base['avg5_vol'] * 100) if (vol_hand and base and base['avg5_vol']) else None
-    amt_wan = (vol_hand * 100 * price / 1e4) if (vol_hand and price) else None
+    amt_wan = (vol_hand * 100 * auction_price / 1e4) if (vol_hand and auction_price) else None
+    # 快照可能是上一交易日的冻结数据（竞价阶段/开盘前），
+    # 此时 turnover 与资金流都不是当日的，须单独标注并按昨日量反推股本。
+    stale = snapshot_is_stale(s, base)
     # 实时换手率（新浪口径，万分比→%）：换手率 = 成交量 ÷ 流通股本
     turn = s.get('turnover')
-    free_shares = estimate_free_shares(s, vol_hand)
+    free_shares = estimate_free_shares(s, vol_hand, stale, (base or {}).get('prev_vol'))
     # 昨日全天换手率：用同一流通股本反算
     turn_prev = None
     if free_shares and base and base['prev_vol']:
@@ -316,7 +369,10 @@ def collect(code, names, snap=None):
     # 换手进度：今日换手率 ÷ 昨日全天换手率
     turn_prog = (turn / turn_prev * 100) if (turn and turn_prev) else None
     return dict(code=code, name=(names or {}).get(code) or hq.get('name') or ul.get('name') or '',
-                price=price, prev_close=prev, chg=chg, vol_hand=vol_hand,
+                price=auction_price, matched=bool(price), prev_close=prev, chg=chg,
+                bid_price=bid_price, ask_price=ask_price,
+                bid_vol=hq.get('bid_vol'), ask_vol=hq.get('ask_vol'),
+                vol_hand=vol_hand, stale=stale,
                 vr_prev=vr_prev, vr_avg5=vr_avg5, amt_wan=amt_wan,
                 turnover=turn, turn_prev=turn_prev, turn_prog=turn_prog,
                 net=s.get('net'), net_ratio=s.get('net_ratio'),
@@ -419,7 +475,13 @@ def write_csv(path, rows, append=True):
                 '量比(占5日均量)%': '%.3f' % r['vr_avg5'] if r['vr_avg5'] is not None else '',
                 '全单净额(万)': '%.1f' % (r['net'] / 1e4) if r.get('net') is not None else '',
                 '净额占成交额%': '%.2f' % r['net_ratio'] if r.get('net_ratio') is not None else '',
-                '阶段': r['phase']})
+                '阶段': r['phase'],
+                '是否已撮合': '是' if r.get('matched') else '否',
+                '买一价': '%.3f' % r['bid_price'] if r.get('bid_price') else '',
+                '买一量(股)': r.get('bid_vol') if r.get('bid_vol') is not None else '',
+                '卖一价': '%.3f' % r['ask_price'] if r.get('ask_price') else '',
+                '卖一量(股)': r.get('ask_vol') if r.get('ask_vol') is not None else '',
+                '快照为昨日数据': '是' if r.get('stale') else '否'})
 
 
 def main():
@@ -481,10 +543,18 @@ def main():
             print('\n[%s] %s' % (datetime.now().strftime('%H:%M:%S'), phase))
             for r in rows:
                 base = r['base'] or {}
-                print('  %s %s  现价 %.2f (昨收 %.2f, %+.2f%%)  量 %.0f 手  额 %s 万'
-                      % (r['code'], r['name'], r['price'], r['prev_close'] or 0,
+                tag = ' [已撮合]' if r.get('matched') else ' [虚拟竞价]'
+                print('  %s %s%s  现价 %.2f (昨收 %.2f, %+.2f%%)  量 %.0f 手  额 %s 万'
+                      % (r['code'], r['name'], tag, r['price'], r['prev_close'] or 0,
                          r['chg'] or 0, r['vol_hand'] or 0,
                          '%.0f' % r['amt_wan'] if r['amt_wan'] is not None else '-'))
+                if not r.get('matched'):
+                    print('     买一 %.2f / %s 股    卖一 %.2f / %s 股'
+                          % (r['bid_price'] or 0, r['bid_vol'] or 0,
+                             r['ask_price'] or 0, r['ask_vol'] or 0))
+                if r.get('stale'):
+                    print('     ⚠ 资金流快照为<b>上一交易日</b>冻结值（当日尚无成交），'
+                          '换手率/资金流非今日数据')
                 print('     换手率 %.2f%%  (昨日全天 %.2f%%, 进度 %.0f%%)'
                       % (r['turnover'] or 0, r['turn_prev'] or 0,
                          r['turn_prog'] or 0))
@@ -492,8 +562,9 @@ def main():
                       % ('%.3f' % r['vr_prev'] if r['vr_prev'] is not None else '-',
                          '%.3f' % r['vr_avg5'] if r['vr_avg5'] is not None else '-'))
                 if r.get('net') is not None:
-                    print('     资金流: 全单净额 %+.0f 万 (占成交额 %.1f%%)'
-                          % (r['net'] / 1e4, r['net_ratio'] or 0))
+                    print('     资金流: 全单净额 %+.0f 万 (占成交额 %.1f%%)%s'
+                          % (r['net'] / 1e4, r['net_ratio'] or 0,
+                             '  [昨日数据]' if r.get('stale') else ''))
                 if base:
                     print('     基准: 昨(%s)量 %.0f 手, 5日均量 %.0f 手'
                           % (base['h5_date'], base['prev_vol'], base['avg5_vol']))
