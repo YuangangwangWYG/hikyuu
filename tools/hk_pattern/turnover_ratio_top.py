@@ -41,6 +41,8 @@ from datetime import datetime, time as dtime
 
 import requests
 
+import monitor_realtime as mr
+
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
 
@@ -280,6 +282,15 @@ def build_rows(snap, meta, prev_vol, baseline=None, min_amount=1e6):
     return rows
 
 
+def session_status(now=None):
+    """当前交易时段状态。
+
+    返回 (状态, 距下一时段开始的秒数)：
+      pre 盘前 / lunch 午间休市 / closed 已收盘 / weekend 非交易日 / am|pm 盘中
+    """
+    return mr.session_status(now)
+
+
 def market_state(now=None):
     """当前市场状态。"""
     now = now or datetime.now()
@@ -469,8 +480,12 @@ def main():
     ap.add_argument('--notify', action='store_true', help='弹 macOS 对话框+通知')
     ap.add_argument('--html', default='', help='HTML 看板输出')
     ap.add_argument('--csv', default='', help='CSV 输出（追加）')
+    ap.add_argument('--csv-dir', default='', help='每轮单独落盘的目录（文件名带时间戳）')
+    ap.add_argument('--html-dir', default='', help='每轮单独落盘的 HTML 目录（文件名带时间戳）')
     ap.add_argument('--min-amount', type=float, default=1e6, help='成交额下限（元）')
     ap.add_argument('--once', action='store_true', help='只跑一轮')
+    ap.add_argument('--session-only', action='store_true',
+                    help='只在交易时段取数（休市期间等待，开盘自动恢复）')
     args = ap.parse_args()
 
     print('换手率倍数 TOP%d 监控启动 | 间隔 %d 秒' % (args.top, args.interval))
@@ -481,8 +496,32 @@ def main():
     baseline = load_intraday_baseline()
     print('分时量比基准 %d 只' % len(baseline))
 
+    idle_since = None   # 进入休市等待的时刻
     try:
         while True:
+            # 交易时段守卫：休市期间不取数（快照已冻结，倍数不会变）
+            if args.session_only:
+                state, wait = session_status()
+                if state not in ('am', 'pm'):
+                    if args.once:
+                        print('%s 非交易时段（%s），单轮模式直接退出'
+                              % (datetime.now().strftime('%H:%M:%S'), state))
+                        break
+                    if idle_since is None:
+                        idle_since = datetime.now()
+                        print('%s %s，等待开盘（下一时段还有 %.0f 秒）' % (
+                            idle_since.strftime('%H:%M:%S'),
+                            {'pre': '盘前', 'lunch': '午间休市',
+                             'closed': '已收盘', 'weekend': '非交易日'}[state],
+                            wait))
+                    time.sleep(min(args.interval, max(1.0, wait)) if wait else args.interval)
+                    continue
+                if idle_since is not None:
+                    print('%s 已开盘，恢复监控（休市等待 %.0f 秒）' % (
+                        datetime.now().strftime('%H:%M:%S'),
+                        (datetime.now() - idle_since).total_seconds()))
+                    idle_since = None
+
             t0 = time.time()
             snap = fetch_snapshot()
             if not snap:
@@ -511,8 +550,17 @@ def main():
 
             if args.csv and top:
                 write_csv(args.csv, top)
+            if args.csv_dir and top:
+                # 每轮单独落盘一个文件，文件名带时间戳
+                p = mr.timestamped_path(os.path.join(args.csv_dir, 'turnover_ratio_top.csv'))
+                write_csv(p, top, append=False)
+                print('本轮 CSV 已写入 %s' % p)
             if args.html:
                 write_html(args.html, rows, top, el, status, len(rows),
+                           sum(1 for r in rows if r.get('ratio') is not None))
+            if args.html_dir:
+                p = mr.timestamped_path(os.path.join(args.html_dir, 'turnover_ratio_top.html'))
+                write_html(p, rows, top, el, status, len(rows),
                            sum(1 for r in rows if r.get('ratio') is not None))
 
             if args.notify and top:

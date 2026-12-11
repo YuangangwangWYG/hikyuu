@@ -161,3 +161,7 @@ compile_commands.json
 /hikyuu/examples/batch_backtest_hs300.png
 /hikyuu/examples/backtest_equity_curve.png
 /hikyuu/examples/backtest_equity_curve_*.png
+
+# 盘中监控的时点快照目录（每交易日数十个 CSV + HTML，持续累积不入库）
+/monitor_snapshots/
+/auction_reports/

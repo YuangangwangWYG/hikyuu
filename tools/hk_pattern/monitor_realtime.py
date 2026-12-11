@@ -49,7 +49,7 @@ import os
 import sqlite3
 import subprocess
 import time
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, timedelta
 
 import requests
 
@@ -384,8 +384,13 @@ def fetch_hq(codes):
             prev, now = float(p[2]), float(p[3])
         except ValueError:
             continue
-        out[sym[-6:]] = dict(price=now, prev_close=prev,
-                             chg=((now / prev - 1) * 100) if prev > 0 else None,
+        # 竞价未撮合时当前价为 0（此时买一价/卖一价即虚拟竞价价），
+        # 直接算涨跌幅会得到 -100%，须回退到买一/卖一价。
+        bid = float(p[11]) if p[11] else 0.0
+        ask = float(p[21]) if p[21] else 0.0
+        eff = now or bid or ask
+        out[sym[-6:]] = dict(price=eff, raw_price=now, prev_close=prev,
+                             chg=((eff / prev - 1) * 100) if (prev > 0 and eff) else None,
                              amount=float(p[9]), vol=int(float(p[8])),
                              date=p[30], time=p[31])
     return out
@@ -484,6 +489,53 @@ def is_trading_time(now=None):
     return False
 
 
+# 交易时段窗口：上午（含集合竞价 9:15）、下午
+SESSION_WINDOWS = ((dtime(9, 15), dtime(11, 30)), (dtime(13, 0), dtime(15, 0)))
+
+
+def next_session_start(now=None):
+    """下一个交易时段的开始时刻（跳过周末）。
+
+    收盘后与周末均指向下一个交易日的 9:15。
+    """
+    now = now or datetime.now()
+    d = now.date()
+    t = now.time()
+    if now.weekday() < 5:
+        if t < SESSION_WINDOWS[0][0]:
+            return datetime.combine(d, SESSION_WINDOWS[0][0])
+        if SESSION_WINDOWS[0][1] < t < SESSION_WINDOWS[1][0]:
+            return datetime.combine(d, SESSION_WINDOWS[1][0])
+    # 已收盘或非交易日：顺延到下一个工作日 9:15
+    day = d + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return datetime.combine(day, SESSION_WINDOWS[0][0])
+
+
+def session_status(now=None):
+    """当前交易时段状态。
+
+    返回 (状态, 距下一时段开始的秒数)：
+      pre     盘前（快照是上一交易日收盘值，取数无意义）
+      am      上午盘中
+      lunch   午间休市（快照已冻结，轮询无意义）
+      pm      下午盘中
+      closed  已收盘
+      weekend 非交易日
+    """
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return ('weekend', (next_session_start(now) - now).total_seconds())
+    t = now.time()
+    for i, (a, b) in enumerate(SESSION_WINDOWS):
+        if a <= t <= b:
+            return ('am' if i == 0 else 'pm', 0.0)
+    return ('pre' if t < SESSION_WINDOWS[0][0] else
+            'lunch' if t < SESSION_WINDOWS[1][0] else 'closed',
+            (next_session_start(now) - now).total_seconds())
+
+
 def market_state(now=None):
     """当前市场状态。休市时快照数据会被冻结（实测成交额/净额/价格恒定不变）。"""
     now = now or datetime.now()
@@ -568,6 +620,22 @@ def notify(title, subtitle, message):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except Exception:
         pass
+
+
+def timestamped_path(base, ext=None, now=None):
+    """按时间戳生成文件名：<base>_YYYYMMDD_HHMMSS<ext>。
+
+    用于「每轮单独落盘一个文件」，避免所有轮次混在一个 CSV 里。
+    目录不存在时自动创建。
+    """
+    now = now or datetime.now()
+    suffix = os.path.splitext(base)[1]
+    e = ext or suffix or '.csv'
+    stem = base[:-len(suffix)] if suffix else base
+    d = os.path.dirname(stem)
+    if d and not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
+    return '%s_%s%s' % (stem, now.strftime('%Y%m%d_%H%M%S'), e)
 
 
 def write_csv(path, rows, append=True):
@@ -871,6 +939,8 @@ def main():
     ap.add_argument('--alert-chg', type=float, default=3.0, help='异动：涨幅阈值（%%）')
     ap.add_argument('--alert-turnover', type=float, default=5.0, help='异动：换手率阈值（%%）')
     ap.add_argument('--no-trading-check', action='store_true', help='不检查交易时段')
+    ap.add_argument('--session-only', action='store_true',
+                    help='只在交易时段取数（休市期间等待，开盘自动恢复）')
     ap.add_argument('--baseline-cache', default='/tmp/hk_intraday_baseline.json',
                     help='分时量比基准缓存文件（按交易日失效）')
     ap.add_argument('--prev-vol-cache', default='/tmp/hk_prev_vol.json',
@@ -880,6 +950,10 @@ def main():
                     help='异动：换手进度阈值（%%，今日换手率÷昨日全天换手率）')
     ap.add_argument('--notify-top', type=int, default=10,
                     help='每类异动最多推送几只（避免刷屏）')
+    ap.add_argument('--csv-dir', default='', help='每轮单独落盘的目录（文件名带时间戳）')
+    ap.add_argument('--html-dir', default='', help='每轮单独落盘的 HTML 目录（文件名带时间戳）')
+    ap.add_argument('--snapshot-interval', type=int, default=300,
+                    help='快照落盘间隔（秒），与主循环间隔独立')
     args = ap.parse_args()
 
     print('实时监控启动 | 间隔 %d 秒 | 数据源: 新浪全市场快照（当日实时）' % args.interval)
@@ -898,9 +972,35 @@ def main():
         print('仅监控指定标的: %s' % ','.join(sorted(only)))
 
     fired = set()   # 异动推送去重
+    idle_since = None   # 进入休市等待的时刻
+    # 起点回退一个快照间隔，使首轮就落盘一次（否则要等满一个间隔才有文件）
+    last_snapshot = datetime.now() - timedelta(seconds=args.snapshot_interval)
 
     try:
         while True:
+            # 交易时段守卫：休市期间不取数（快照已冻结，重复取数只会重复推送）
+            if args.session_only:
+                state, wait = session_status()
+                if state not in ('am', 'pm'):
+                    if args.once:
+                        print('%s 非交易时段（%s），单轮模式直接退出'
+                              % (datetime.now().strftime('%H:%M:%S'), state))
+                        break
+                    if idle_since is None:
+                        idle_since = datetime.now()
+                        print('%s %s，等待开盘（下一时段还有 %.0f 秒）' % (
+                            idle_since.strftime('%H:%M:%S'),
+                            {'pre': '盘前', 'lunch': '午间休市',
+                             'closed': '已收盘', 'weekend': '非交易日'}[state],
+                            wait))
+                    time.sleep(min(args.interval, max(1.0, wait)) if wait else args.interval)
+                    continue
+                if idle_since is not None:
+                    print('%s 已开盘，恢复监控（休市等待 %.0f 秒）' % (
+                        datetime.now().strftime('%H:%M:%S'),
+                        (datetime.now() - idle_since).total_seconds()))
+                    idle_since = None
+
             t0 = time.time()
             snap = fetch_snapshot()
             if not snap:
@@ -977,6 +1077,21 @@ def main():
                 write_csv(args.csv, inflow + outflow + to_top)
             if args.html:
                 write_html(args.html, rows, alerts, inflow, outflow, to_top, el, status)
+
+            # 按时间戳分文件落盘：主循环是 15 秒，但快照节奏单独控制
+            # （默认 5 分钟），避免每 15 秒产生一个文件。
+            now = datetime.now()
+            due = (now - last_snapshot).total_seconds() >= args.snapshot_interval
+            if due and (args.csv_dir or args.html_dir):
+                last_snapshot = now
+            if due and args.csv_dir:
+                p = timestamped_path(os.path.join(args.csv_dir, 'realtime_monitor.csv'))
+                write_csv(p, inflow + outflow + to_top, append=False)
+                print('本轮 CSV 快照已写入 %s' % p)
+            if due and args.html_dir:
+                p = timestamped_path(os.path.join(args.html_dir, 'realtime_monitor.html'))
+                write_html(p, rows, alerts, inflow, outflow, to_top, el, status)
+                print('本轮 HTML 快照已写入 %s' % p)
 
             if args.once:
                 break
