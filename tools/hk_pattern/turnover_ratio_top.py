@@ -42,6 +42,7 @@ from datetime import datetime, time as dtime
 import requests
 
 import monitor_realtime as mr
+from alert_store import AlertStore
 
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
@@ -321,14 +322,18 @@ def notify(title, message):
 
 
 def show_dialog(title, message):
-    """弹 macOS 对话框（承载完整 30 行名单）。"""
+    """弹 macOS 对话框（承载完整 30 行名单）。
+
+    用 Popen 异步执行，否则模态对话框会阻塞主循环。
+    """
     try:
         script = ('display dialog "%s" with title "%s" buttons {"好"} '
                   'default button "好"'
                   % (message.replace('\\', '\\\\').replace('"', '\\"'),
                      title.replace('"', '\\"')))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       capture_output=True, timeout=30)
+        subprocess.Popen(['osascript', '-e', script],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
     except Exception:
         pass
 
@@ -486,9 +491,17 @@ def main():
     ap.add_argument('--once', action='store_true', help='只跑一轮')
     ap.add_argument('--session-only', action='store_true',
                     help='只在交易时段取数（休市期间等待，开盘自动恢复）')
+    ap.add_argument('--push-dir', default='',
+                    help='推送名单落盘目录（按时间戳命名）')
+    ap.add_argument('--dialog', action='store_true',
+                    help='同时弹对话框（默认只发通知栏，避免每轮弹窗打扰）')
+    ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
+                    help='告警落库路径（sqlite）')
     args = ap.parse_args()
 
     print('换手率倍数 TOP%d 监控启动 | 间隔 %d 秒' % (args.top, args.interval))
+    store = AlertStore(args.alert_db)
+    print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
     meta = load_meta()
     print('A 股白名单 %d 只' % len(meta))
     prev_vol = load_prev_vol()
@@ -568,13 +581,20 @@ def main():
                 summary = ('%s %s 换手 %.1f%%（昨 %.1f%%）倍数 %.0f%%，%+.2f%%'
                            % (head['code'], head['name'], head['turnover'] or 0,
                               head['turn_prev'] or 0, head['ratio'], head['chg'] or 0))
-                notify('换手率倍数 TOP%d' % args.top, summary)
                 lines = ['换手率倍数 TOP%d（%s）' % (args.top, datetime.now().strftime('%m-%d %H:%M')), '']
                 for i, r in enumerate(top, 1):
                     lines.append('%2d. %s %s  倍数%5.0f%%  换手%5.1f%%  %+6.2f%%  %5.2f亿' % (
                         i, r['code'], (r['name'] or '')[:8], r['ratio'],
                         r['turnover'] or 0, r['chg'] or 0, r['amount'] / 1e8))
-                show_dialog('换手率倍数 TOP%d' % args.top, '\n'.join(lines))
+                notify('换手率倍数 TOP%d' % args.top, summary)
+                p = mr.write_push_log(args.push_dir, 'turnover_ratio_top_push',
+                                      '换手率倍数 TOP%d' % args.top, lines)
+                if p:
+                    print('  推送名单已写入 %s' % p)
+                if args.dialog:
+                    show_dialog('换手率倍数 TOP%d' % args.top, '\n'.join(lines))
+                store.write('turnover_ratio', '换手率倍数', top, list_type='top',
+                            reason='换手倍数%.0f%%' % (head['ratio'] or 0))
 
             if args.once:
                 break

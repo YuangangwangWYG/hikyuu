@@ -48,10 +48,17 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import time
 from datetime import datetime, time as dtime, timedelta
 
 import requests
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+
+from alert_store import AlertStore  # noqa: E402
 
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 STOCK_DB = os.path.join(DATA, 'stock.db')
@@ -638,6 +645,60 @@ def timestamped_path(base, ext=None, now=None):
     return '%s_%s%s' % (stem, now.strftime('%Y%m%d_%H%M%S'), e)
 
 
+def write_push_log(dir_path, name, title, lines):
+    """把一次推送的完整名单落盘（按时间戳命名）。
+
+    弹窗被关掉后就查不到记录了，而榜单本身就是要看的内容，
+    故名单一律落盘，通知只给摘要。
+    """
+    if not dir_path:
+        return None
+    try:
+        p = timestamped_path(os.path.join(dir_path, name), '.txt')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write('%s\n%s\n\n' % (title, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+            f.write('\n'.join(lines))
+        return p
+    except Exception:
+        return None
+
+
+def load_fired_state(path):
+    """读取「今天已推送过」的标的集合。
+
+    去重状态落盘而非只放内存：应用重启后进程会重来，
+    若不落盘，同一只票在同一天会被重复推送（实测上午应用重启后重推了 271 条）。
+    按交易日失效，跨日自动清空。
+    """
+    if not path:
+        return set()
+    today = datetime.now().strftime('%Y%m%d')
+    try:
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                payload = json.load(f)
+            if payload.get('date') == today:
+                return set(payload.get('codes') or [])
+    except Exception:
+        pass
+    return set()
+
+
+def save_fired_state(path, codes):
+    """保存「今天已推送过」的标的集合。"""
+    if not path:
+        return
+    try:
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'date': datetime.now().strftime('%Y%m%d'),
+                       'codes': sorted(codes)}, f)
+    except Exception:
+        pass
+
+
 def write_csv(path, rows, append=True):
     exists = os.path.exists(path) and append
     with open(path, 'a' if append else 'w', newline='', encoding='utf-8-sig') as f:
@@ -948,10 +1009,19 @@ def main():
     ap.add_argument('--notify', action='store_true', help='全市场异动时发 macOS 本地通知')
     ap.add_argument('--alert-turn-prog', type=float, default=300.0,
                     help='异动：换手进度阈值（%%，今日换手率÷昨日全天换手率）')
+    ap.add_argument('--alert-turn-prog-up', type=float, default=0.0,
+                    help='异动：换手进度告警的涨幅下限（%%，0 表示不限制）')
     ap.add_argument('--notify-top', type=int, default=10,
-                    help='每类异动最多推送几只（避免刷屏）')
+                    help='每轮最多推送几只（避免刷屏）')
+    ap.add_argument('--notify-daily-max', type=int, default=30,
+                    help='全天推送总量上限（只推每票一次，但仍需总量封顶）')
     ap.add_argument('--csv-dir', default='', help='每轮单独落盘的目录（文件名带时间戳）')
     ap.add_argument('--html-dir', default='', help='每轮单独落盘的 HTML 目录（文件名带时间戳）')
+    ap.add_argument('--push-dir', default='', help='推送名单落盘目录（按时间戳命名）')
+    ap.add_argument('--fired-state', default='/tmp/hk_realtime_fired.json',
+                    help='异动推送去重状态文件（按交易日失效）')
+    ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
+                    help='告警落库路径（sqlite）')
     ap.add_argument('--snapshot-interval', type=int, default=300,
                     help='快照落盘间隔（秒），与主循环间隔独立')
     args = ap.parse_args()
@@ -971,7 +1041,11 @@ def main():
     if only:
         print('仅监控指定标的: %s' % ','.join(sorted(only)))
 
-    fired = set()   # 异动推送去重
+    fired = load_fired_state(args.fired_state)   # 异动推送去重（每只票每天只推一次）
+    if fired:
+        print('已推送过的标的 %d 只（延续今日的去重记录）' % len(fired))
+    store = AlertStore(args.alert_db)
+    print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
     idle_since = None   # 进入休市等待的时刻
     # 起点回退一个快照间隔，使首轮就落盘一次（否则要等满一个间隔才有文件）
     last_snapshot = datetime.now() - timedelta(seconds=args.snapshot_interval)
@@ -1053,30 +1127,80 @@ def main():
 
             # 全市场异动推送（换手进度突破 / 极端换手）
             if args.notify:
+                # 每只票每天只推一次：换手进度会随成交推进不断刷新档位，
+                # 按档位推送会让放量票一天推十几次（实测 002786 银宝山新 18 次），
+                # 实质是噪音。改为「首次突破阈值时推一次」，并可叠加涨幅过滤。
+                pushed = 0
+                pushed_rows = []
+                push_lines = ['换手进度异动（%s）' % datetime.now().strftime('%m-%d %H:%M'),
+                              '每只票每天只推一次，全天总量上限 %d 只' % args.notify_daily_max,
+                              '']
+                # 今日已推总量达到上限就不再推了，否则每轮都会把新的票补进来，
+                # 全天累计仍是几十条（实测按「每票一次」推送，一天 271 条）。
+                daily_left = args.notify_daily_max - len(fired)
+                if daily_left <= 0:
+                    print('  今日换手进度推送已达上限 %d 只，不再推送'
+                          % args.notify_daily_max)
                 for r in rows:
+                    if daily_left <= 0:
+                        break
                     if only and r['code'] not in only:
+                        continue
+                    if r['code'] in fired:
                         continue
                     tp = r.get('turn_prog')
                     tv = r.get('turnover')
                     if not tp or not tv:
                         continue
-                    tier = int(tp / 100) * 100
-                    key = 'tp:%s:%d' % (r['code'], tier)
-                    if tp >= args.alert_turn_prog and key not in fired:
-                        fired.add(key)
-                        msg = ('%s %s 换手率 %.1f%%，进度 %.0f%%（昨全天换手 %.1f%%），'
-                               '现价 %.2f (%+.1f%%)' % (
-                                   r['code'], r['name'] or '', tv, tp,
-                                   tv / (tp / 100.0) if tp else 0,
-                                   r['price'] or 0, r['chg'] or 0))
-                        print('  ★ 推送: %s' % msg)
-                        notify('%s %s 换手异动' % (r['code'], (r['name'] or '')[:6]),
-                               '全市场监控', msg)
+                    if tp < args.alert_turn_prog:
+                        continue
+                    if args.alert_turn_prog_up and (
+                            r['chg'] is None or r['chg'] < args.alert_turn_prog_up):
+                        continue
+                    fired.add(r['code'])
+                    pushed += 1
+                    daily_left -= 1
+                    pushed_rows.append(r)
+                    msg = ('%s %s 换手率 %.1f%%，进度 %.0f%%（昨全天换手 %.1f%%），'
+                           '现价 %.2f (%+.1f%%)' % (
+                               r['code'], r['name'] or '', tv, tp,
+                               tv / (tp / 100.0) if tp else 0,
+                               r['price'] or 0, r['chg'] or 0))
+                    print('  ★ 推送: %s' % msg)
+                    notify('%s %s 换手异动' % (r['code'], (r['name'] or '')[:6]),
+                           '全市场监控', msg)
+                    push_lines.append('%s %s  换手%.1f%%  进度%.0f%%  %+.2f%%' % (
+                        r['code'], (r['name'] or '')[:8], tv, tp, r['chg'] or 0))
+                    if pushed >= args.notify_top:
+                        break
+                if pushed:
+                    p = write_push_log(args.push_dir, 'realtime_turn_prog_push',
+                                       '换手进度异动 %d 只' % pushed, push_lines)
+                    if p:
+                        print('  推送名单已写入 %s' % p)
+                    save_fired_state(args.fired_state, fired)
+                    store.write('realtime_alert', '换手进度异动',
+                                [{'code': r['code'], 'name': r['name'],
+                                  'board': r['board'], 'price': r['price'],
+                                  'chg': r['chg'], 'turnover': r['turnover'],
+                                  'amount': r['amount'], 'net': r['net'],
+                                  'net_ratio': r['net_ratio'], 'vr': r['vr'],
+                                  'turn_prog': r['turn_prog'],
+                                  'progress': r.get('progress'),
+                                  'alert_reasons': '换手进度%.0f%%' % (r.get('turn_prog') or 0)}
+                                 for r in pushed_rows],
+                                list_type='alert', reason='换手进度超阈值', force=True)
 
             if args.csv:
                 write_csv(args.csv, inflow + outflow + to_top)
             if args.html:
                 write_html(args.html, rows, alerts, inflow, outflow, to_top, el, status)
+
+            # 异动榜单落库（只写触发了提醒的）
+            if alerts:
+                store.write('realtime_alert', '全市场异动', alerts,
+                            list_type='alert',
+                            reason=' + '.join(alerts[0].get('alert_reasons') or []))
 
             # 按时间戳分文件落盘：主循环是 15 秒，但快照节奏单独控制
             # （默认 5 分钟），避免每 15 秒产生一个文件。

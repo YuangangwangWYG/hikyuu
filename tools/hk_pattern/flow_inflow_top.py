@@ -45,6 +45,7 @@ from datetime import datetime
 import requests
 
 import monitor_realtime as mr
+from alert_store import AlertStore
 
 FIELDS = ['时间', '排名', '代码', '名称', '板块', '现价', '涨跌幅%', '换手%',
           '全单净额(万)', '净额占成交额%', '超大单净额(万)', '大单净额(万)',
@@ -158,14 +159,18 @@ def _cls(v):
 
 
 def show_dialog(title, message):
-    """弹 macOS 对话框（承载完整 N 行名单）。"""
+    """弹 macOS 对话框（承载完整 N 行名单）。
+
+    用 Popen 异步执行，否则模态对话框会阻塞主循环。
+    """
     try:
         script = ('display dialog "%s" with title "%s" buttons {"好"} '
                   'default button "好"'
                   % (message.replace('\\', '\\\\').replace('"', '\\"'),
                      title.replace('"', '\\"')))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       capture_output=True, timeout=30)
+        subprocess.Popen(['osascript', '-e', script],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
     except Exception:
         pass
 
@@ -302,9 +307,17 @@ def main():
     ap.add_argument('--once', action='store_true', help='只跑一轮')
     ap.add_argument('--session-only', action='store_true',
                     help='只在交易时段取数（休市期间等待，开盘自动恢复）')
+    ap.add_argument('--push-dir', default='',
+                    help='推送名单落盘目录（按时间戳命名）')
+    ap.add_argument('--dialog', action='store_true',
+                    help='同时弹对话框（默认只发通知栏，避免每轮弹窗打扰）')
+    ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
+                    help='告警落库路径（sqlite）')
     args = ap.parse_args()
 
     print('资金流入 TOP%d 监控启动 | 间隔 %d 秒' % (args.top, args.interval))
+    store = AlertStore(args.alert_db)
+    print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
     meta = mr.load_meta()
     print('A 股白名单 %d 只' % len(meta))
 
@@ -401,7 +414,16 @@ def main():
                     lines.append('%2d. %s %s  %+7.1f亿  %+6.2f%%  换手%5.1f%%  %5.2f亿' % (
                         i, r['code'], (r['name'] or '')[:8], r['net'] / 1e8,
                         r['chg'] or 0, r['turnover'] or 0, r['amount'] / 1e8))
-                show_dialog('资金流入 TOP%d' % args.top, '\n'.join(lines))
+                p = mr.write_push_log(args.push_dir, 'flow_inflow_top_push',
+                                      '资金流入 TOP%d' % args.top, lines)
+                if p:
+                    print('  推送名单已写入 %s' % p)
+                if args.dialog:
+                    show_dialog('资金流入 TOP%d' % args.top, '\n'.join(lines))
+                store.write('flow_inflow', '资金流入', inflow, list_type='inflow',
+                            reason='净流入%.2f亿' % (head['net'] / 1e8))
+                store.write('flow_inflow', '资金流出', outflow, list_type='outflow',
+                            reason='净流出%.2f亿' % (outflow[0]['net'] / 1e8) if outflow else '')
 
             if args.once:
                 break

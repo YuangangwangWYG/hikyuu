@@ -55,6 +55,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 import monitor_realtime as mr  # noqa: E402
+from alert_store import AlertStore  # noqa: E402
 
 H_TX = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://gu.qq.com/'}
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
@@ -272,6 +273,29 @@ def rank_list(rows, key, top, reverse=True, board=None):
 
 # ---------------------------------------------------------------- 输出
 
+def _db_rows(rows):
+    """转换成落库用的行（金额统一为元，净额占比为 %）。
+
+    板块的成交额取自腾讯行情（已是元），资金流取自腾讯排行接口（单位万元），
+    落库前需把资金流换算成元，否则与成交额不同量纲。
+    """
+    out = []
+    for r in rows:
+        if r.get('net') is None:
+            continue
+        net = r['net'] * 1e4
+        inflow = r['inflow'] * 1e4 if r.get('inflow') is not None else None
+        outflow = r['outflow'] * 1e4 if r.get('outflow') is not None else None
+        out.append(dict(
+            code=r['code'], name=r['name'], board=r['board'],
+            chg=r['chg'], amount=r['amount'], net=net,
+            net_ratio=(net / r['amount'] * 100) if r.get('amount') else None,
+            inflow=inflow, outflow=outflow,
+            total_mcap=(r['total_mcap'] * 1e8) if r.get('total_mcap') else None,
+            leader=r.get('leader'), leader_chg=r.get('leader_chg')))
+    return out
+
+
 def write_csv(path, rows, boards):
     with open(path, 'w', newline='', encoding='utf-8-sig') as f:
         w = csv.writer(f)
@@ -460,9 +484,15 @@ def main():
     ap.add_argument('--session-only', action='store_true',
                     help='只在交易时段取数（休市期间等待，开盘自动恢复）')
     ap.add_argument('--snapshot-dir', default='', help='快照 CSV 目录（按时间戳命名）')
+    ap.add_argument('--push-dir', default='', help='推送名单落盘目录（按时间戳命名）')
+    ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
+                    help='告警落库路径（sqlite）')
     ap.add_argument('--snapshot-interval', type=int, default=300,
                     help='快照落盘间隔（秒），0 表示不落盘')
     args = ap.parse_args()
+
+    store = AlertStore(args.alert_db)
+    print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
 
     board_types = [b.strip() for b in args.boards.split(',') if b.strip()]
     for b in board_types:
@@ -549,10 +579,34 @@ def main():
             nets = [r for r in rows if r.get('net') is not None]
             if nets:
                 hi = max(nets, key=lambda r: r['net'])
+                lo = min(nets, key=lambda r: r['net'])
                 amt = max(rows, key=lambda r: r['amount'])
                 notify('板块资金异动',
-                       '%s 净流入%.1f亿 | %s 成交额%.0f亿' % (
-                           hi['name'], hi['net'] / 1e4, amt['name'], amt['amount'] / 1e8))
+                       '%s 净流入%.1f亿 | %s 净流出%.1f亿 | %s 成交额%.0f亿' % (
+                           hi['name'], hi['net'] / 1e4, lo['name'], lo['net'] / 1e4,
+                           amt['name'], amt['amount'] / 1e8))
+                lines = ['板块资金异动（%s）' % datetime.now().strftime('%m-%d %H:%M'), '']
+                pushed = []
+                for label, key, rev in boards:
+                    if key != 'net':
+                        continue
+                    lst = rank_list(rows, key, args.top, rev, label)
+                    if not lst:
+                        continue
+                    title = '主力净流入 TOP%d' % args.top if rev else '主力净流出 TOP%d' % args.top
+                    lines.append('【%s · %s】' % (label, title))
+                    for i, r in enumerate(lst, 1):
+                        lines.append('%2d. %-10s  %+8.2f亿  成交额%8.1f亿  %+6.2f%%' % (
+                            i, r['name'], r['net'] / 1e4, r['amount'] / 1e8, r['chg'] or 0))
+                        pushed.append(r)
+                    lines.append('')
+                p = mr.write_push_log(args.push_dir, 'sector_flow_top_push',
+                                      '板块资金异动', lines)
+                if p:
+                    print('  推送名单已写入 %s' % p)
+                # 只落库真正进了推送榜单的板块（与「只写触发了提醒的」口径一致）
+                store.write('sector_flow', '板块资金流', _db_rows(pushed),
+                            list_type='top', reason='板块主力资金')
 
         if args.once:
             break

@@ -50,6 +50,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 import monitor_realtime as mr  # noqa: E402
+from alert_store import AlertStore  # noqa: E402
 
 H_TX = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://gu.qq.com/'}
 TX_HOSTS = ('ifzq.gtimg.cn', 'proxy.finance.qq.com/ifzqgtimg', 'web.ifzq.gtimg.cn')
@@ -515,6 +516,9 @@ def main():
     ap.add_argument('--once', action='store_true', help='只跑一轮')
     ap.add_argument('--workers', type=int, default=12, help='竞价抓取并发数')
     ap.add_argument('--snapshot-dir', default='', help='快照 CSV 目录（按时间戳命名）')
+    ap.add_argument('--push-dir', default='', help='推送名单落盘目录（按时间戳命名）')
+    ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
+                    help='告警落库路径（sqlite）')
     ap.add_argument('--snapshot-interval', type=int, default=300,
                     help='快照落盘间隔（秒），0 表示不落盘')
     ap.add_argument('--always', action='store_true',
@@ -530,6 +534,8 @@ def main():
     print('白名单 %d 只，H5 基准 %d 只，昨量基准日 %s'
           % (len(codes), len(base),
              next(iter(base.values()))['last_date'] if base else '-'))
+    store = AlertStore(args.alert_db)
+    print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
 
     while True:
         # 交易时段守卫：竞价模式需等到 09:25 撮合完成；live 模式限盘中
@@ -605,10 +611,37 @@ def main():
 
         if args.notify and hits:
             head = by_code[hits[0]]
-            notify('量能四指标命中 %d 只' % len(hits),
-                   '%s %s 放量%.2f 量占昨量%.1f%% 换手%.1f%%' % (
-                       head['code'], head['name'], head['vr_amt'] or 0,
-                       head['vr_vol'] or 0, head['turnover']))
+            summary = ('%s %s 放量%.2f 量占昨量%.1f%% 换手%.1f%%' % (
+                head['code'], head['name'], head['vr_amt'] or 0,
+                head['vr_vol'] or 0, head['turnover']))
+            notify('量能四指标命中 %d 只' % len(hits), summary)
+            lines = ['量能四指标命中≥%d 个（%s）' % (
+                args.min_hit, datetime.now().strftime('%m-%d %H:%M')), '']
+            for i, c in enumerate(hits, 1):
+                r = by_code[c]
+                names = [lab for k, lab, _ in INDICATORS if c in tops[k]]
+                lines.append('%2d. %s %s  命中%d  放量%6.2f  量占昨量%8.1f%%  '
+                             '换手%5.2f%%  进度%7.1f%%  %+6.2f%%' % (
+                                 i, c, (r['name'] or '')[:8], cnt[c],
+                                 r['vr_amt'] or 0, r['vr_vol'] or 0,
+                                 r['turnover'], r['turn_prog'] or 0, r['chg'] or 0))
+                lines.append('      %s' % ' + '.join(names))
+            p = mr.write_push_log(args.push_dir, 'vr_four_top_push',
+                                  '量能四指标命中 %d 只' % len(hits), lines)
+            if p:
+                print('  推送名单已写入 %s' % p)
+            store.write('vr_four', '量能四指标',
+                        [{'code': c, 'name': by_code[c]['name'],
+                          'board': by_code[c]['board'], 'price': by_code[c]['price'],
+                          'chg': by_code[c]['chg'], 'turnover': by_code[c]['turnover'],
+                          'amount': by_code[c]['cum_amt'], 'net': None,
+                          'turn_prog': by_code[c]['turn_prog'],
+                          'vr_amt': by_code[c]['vr_amt'], 'vr_vol': by_code[c]['vr_vol'],
+                          'hit_count': cnt[c],
+                          'hit_names': ' + '.join(lab for k, lab, _ in INDICATORS
+                                                  if c in tops[k])}
+                         for c in hits],
+                        list_type='top', reason='命中≥%d 个指标' % args.min_hit)
 
         if args.once:
             break
