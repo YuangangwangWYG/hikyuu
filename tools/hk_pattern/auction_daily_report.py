@@ -463,6 +463,9 @@ def main():
     ap.add_argument('--from-rows', default='', help='复用已有的 rows pickle（不重新抓竞价）')
     ap.add_argument('--refresh-quote', action='store_true',
                     help='刷新行情快照（收盘后复核反向信号用）')
+    ap.add_argument('--capture-only', action='store_true',
+                    help='只抓竞价数据并保存到 --rows-out，不出报告'
+                         '（用于 09:25 撮合后预抓，09:28 再出报告）')
     args = ap.parse_args()
 
     date_str = args.date or datetime.now().strftime('%Y%m%d')
@@ -500,14 +503,6 @@ def main():
     inter = set(tops['A']) & set(tops['B']) & set(tops['C']) & set(tops['D'])
     print('四口径交集 %d 只；命中≥%d 个 %d 只' % (len(inter), args.min_hit, len(tops['multi'])))
 
-    if args.csv_dir:
-        os.makedirs(args.csv_dir, exist_ok=True)
-        write_csv(os.path.join(args.csv_dir, 'auction_report_%s.csv' % date_str), rows, tops)
-    if args.html_dir:
-        os.makedirs(args.html_dir, exist_ok=True)
-        write_html(os.path.join(args.html_dir, 'auction_report_%s.html' % date_str),
-                   rows, tops, date_str,
-                   next((r['h5_date'] for r in rows), ''))
     if args.rows_out:
         import pickle
         d = os.path.dirname(args.rows_out)
@@ -516,6 +511,19 @@ def main():
         with open(args.rows_out, 'wb') as f:
             pickle.dump(rows, f)
         print('rows 已保存 %s' % args.rows_out)
+
+    if args.capture_only:
+        print('仅抓取模式完成（未出报告）')
+        return
+
+    if args.csv_dir:
+        os.makedirs(args.csv_dir, exist_ok=True)
+        write_csv(os.path.join(args.csv_dir, 'auction_report_%s.csv' % date_str), rows, tops)
+    if args.html_dir:
+        os.makedirs(args.html_dir, exist_ok=True)
+        write_html(os.path.join(args.html_dir, 'auction_report_%s.html' % date_str),
+                   rows, tops, date_str,
+                   next((r['h5_date'] for r in rows), ''))
 
 
 if __name__ == '__main__':

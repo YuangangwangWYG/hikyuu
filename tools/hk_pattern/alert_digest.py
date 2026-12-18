@@ -40,6 +40,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
+import monitor_realtime as mr  # noqa: E402  （复用其交易时段判断）
+
 SNAP_DIR = '/Users/whyszsy/hikyuu/monitor_snapshots'
 
 # 源 → (中文名, 快照文件名前缀, 每路取几行)
@@ -224,6 +226,8 @@ def main():
     ap.add_argument('--dialog', action='store_true', help='弹对话框（默认只发通知栏）')
     ap.add_argument('--out-dir', default='', help='完整清单落盘目录（按时间戳命名）')
     ap.add_argument('--no-dedup', action='store_true', help='不做跨轮次去重')
+    ap.add_argument('--session-only', action='store_true',
+                    help='只在交易时段推送（休市时静默等待，与各路监控一致）')
     args = ap.parse_args()
 
     sources = [s.strip() for s in args.sources.split(',') if s.strip()]
@@ -233,7 +237,27 @@ def main():
             return
 
     seen = set()
+    idle_since = None   # 进入休市等待的时刻
     while True:
+        # 交易时段守卫：休市期间快照已冻结，重复汇总只是重复推送同一份内容
+        if args.session_only:
+            state, wait = mr.session_status()
+            if state not in ('am', 'pm'):
+                if args.once:
+                    print('%s 非交易时段（%s），单轮模式直接退出'
+                          % (datetime.now().strftime('%H:%M:%S'), state))
+                    break
+                if idle_since is None:
+                    idle_since = datetime.now()
+                    print('%s %s，等待开盘（下一时段还有 %.0f 秒）' % (
+                        idle_since.strftime('%H:%M:%S'),
+                        {'pre': '盘前', 'lunch': '午间休市',
+                         'closed': '已收盘', 'weekend': '非交易日'}[state],
+                        wait))
+                time.sleep(min(args.interval, max(1.0, wait)) if wait else args.interval)
+                continue
+            idle_since = None
+
         print('\n[%s] 汇总异动清单…' % datetime.now().strftime('%H:%M:%S'))
         collected = collect(sources)
         if not collected:
