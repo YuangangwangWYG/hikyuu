@@ -157,11 +157,14 @@ compile_commands.json
 /*.html
 
 # 示例脚本运行产生的输出（可重新生成）
-/hikyuu/examples/batch_backtest_hs300.csv
-/hikyuu/examples/batch_backtest_hs300.png
+/hikyuu/examples/batch_backtest_*.csv
+/hikyuu/examples/batch_backtest_*.png
 /hikyuu/examples/backtest_equity_curve.png
 /hikyuu/examples/backtest_equity_curve_*.png
 
 # 盘中监控的时点快照目录（每交易日数十个 CSV + HTML，持续累积不入库）
 /monitor_snapshots/
 /auction_reports/
+
+# 特征面板输出（每次重建 100MB+，属本地生成物不入库）
+/outputs/
