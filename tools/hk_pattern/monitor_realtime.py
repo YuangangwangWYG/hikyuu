@@ -663,16 +663,21 @@ def write_push_log(dir_path, name, title, lines):
         return None
 
 
-def load_fired_state(path):
+def load_fired_state(path, today=None):
     """读取「今天已推送过」的标的集合。
 
     去重状态落盘而非只放内存：应用重启后进程会重来，
     若不落盘，同一只票在同一天会被重复推送（实测上午应用重启后重推了 271 条）。
     按交易日失效，跨日自动清空。
+
+    <b>坑</b>：调用方必须在循环内按交易日重新加载，不能只在启动时读一次 ——
+    常驻进程会跨越多个交易日，启动时读到的集合会被后续每一天沿用，
+    于是「每票每天一次」的额度在第一天就用完，之后永远不再推送
+    （实测 12-16 推满 30 只后，12-17/12-18/12-21 全部推送为空）。
     """
     if not path:
         return set()
-    today = datetime.now().strftime('%Y%m%d')
+    today = today or datetime.now().strftime('%Y%m%d')
     try:
         if os.path.exists(path):
             with open(path, encoding='utf-8') as f:
@@ -684,7 +689,7 @@ def load_fired_state(path):
     return set()
 
 
-def save_fired_state(path, codes):
+def save_fired_state(path, codes, today=None):
     """保存「今天已推送过」的标的集合。"""
     if not path:
         return
@@ -693,7 +698,7 @@ def save_fired_state(path, codes):
         if d and not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)
         with open(path, 'w', encoding='utf-8') as f:
-            json.dump({'date': datetime.now().strftime('%Y%m%d'),
+            json.dump({'date': today or datetime.now().strftime('%Y%m%d'),
                        'codes': sorted(codes)}, f)
     except Exception:
         pass
@@ -1044,6 +1049,7 @@ def main():
     fired = load_fired_state(args.fired_state)   # 异动推送去重（每只票每天只推一次）
     if fired:
         print('已推送过的标的 %d 只（延续今日的去重记录）' % len(fired))
+    fired_date = datetime.now().strftime('%Y%m%d')   # 去重集合所属的交易日
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
     idle_since = None   # 进入休市等待的时刻
@@ -1052,6 +1058,15 @@ def main():
 
     try:
         while True:
+            # 跨交易日重置推送去重：常驻进程会连续跑多个交易日，
+            # 若沿用前一天的集合，「每票每天一次」的额度在第一天就用完，
+            # 之后每天都不再推送（实测 12-16 推满 30 只后连推 3 天全空）。
+            today = datetime.now().strftime('%Y%m%d')
+            if today != fired_date:
+                print('%s 交易日切换（%s → %s），重置推送去重记录'
+                      % (datetime.now().strftime('%H:%M:%S'), fired_date, today))
+                fired = load_fired_state(args.fired_state, today=today)
+                fired_date = today
             # 交易时段守卫：休市期间不取数（快照已冻结，重复取数只会重复推送）
             if args.session_only:
                 state, wait = session_status()
@@ -1178,7 +1193,7 @@ def main():
                                        '换手进度异动 %d 只' % pushed, push_lines)
                     if p:
                         print('  推送名单已写入 %s' % p)
-                    save_fired_state(args.fired_state, fired)
+                    save_fired_state(args.fired_state, fired, today=fired_date)
                     store.write('realtime_alert', '换手进度异动',
                                 [{'code': r['code'], 'name': r['name'],
                                   'board': r['board'], 'price': r['price'],
