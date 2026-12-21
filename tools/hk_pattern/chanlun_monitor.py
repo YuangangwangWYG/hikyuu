@@ -30,7 +30,6 @@
 import argparse
 import os
 import sqlite3
-import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -442,16 +441,9 @@ def save_fired(path, fired):
 
 
 def notify(title, subtitle, message):
-    """macOS 通知栏。"""
-    try:
-        script = ('display notification "%s" with title "%s" subtitle "%s"'
-                  % (message.replace('"', "'").replace('\n', ' '),
-                     title.replace('"', "'"), subtitle.replace('"', "'")))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=10)
-    except Exception:
-        pass
+    """macOS 通知栏（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
+    import monitor_realtime as mr
+    mr.notify(title, subtitle, message)
 
 
 # ──────────────────────────────────────────────

@@ -93,6 +93,7 @@ hikyuu.code-workspace
 /docs/_build
 /docs/notepad-workspace
 /docs/design
+/tools/hk_pattern/_build
 /cppcheck-cppcheck-build-dir
 *~
 install

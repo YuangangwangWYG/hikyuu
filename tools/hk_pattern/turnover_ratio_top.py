@@ -310,15 +310,8 @@ def market_state(now=None):
 
 
 def notify(title, message):
-    """发 macOS 本地通知。"""
-    try:
-        script = ('display notification "%s" with title "%s"'
-                  % (message.replace('"', "'").replace('\n', ' '),
-                     title.replace('"', "'")))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except Exception:
-        pass
+    """发 macOS 本地通知（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
+    mr.notify(title, '换手率倍数监控', message)
 
 
 def show_dialog(title, message):

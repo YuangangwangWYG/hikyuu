@@ -175,15 +175,8 @@ def merge_codes(collected):
 
 
 def notify(title, subtitle, message):
-    """macOS 通知栏。"""
-    try:
-        script = ('display notification "%s" with title "%s" subtitle "%s"'
-                  % (message.replace('"', "'").replace('\n', ' '),
-                     title.replace('"', "'"), subtitle.replace('"', "'")))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except Exception:
-        pass
+    """macOS 通知栏（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
+    mr.notify(title, subtitle, message)
 
 
 def show_dialog(title, message):

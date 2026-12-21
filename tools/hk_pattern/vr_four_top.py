@@ -37,7 +37,6 @@ import argparse
 import csv
 import json
 import os
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -456,13 +455,8 @@ args_min_hit = 2
 
 
 def notify(title, message):
-    try:
-        script = ('display notification "%s" with title "%s"'
-                  % (message.replace('"', "'").replace('\n', ' '), title.replace('"', "'")))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except Exception:
-        pass
+    """macOS 通知（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
+    mr.notify(title, '量能四指标监控', message)
 
 
 def get_auction_records(codes, today, workers=12):

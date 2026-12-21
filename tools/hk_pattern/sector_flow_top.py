@@ -43,7 +43,6 @@ import argparse
 import csv
 import json
 import os
-import subprocess
 import sys
 import time
 from datetime import datetime
@@ -460,13 +459,8 @@ def write_html(path, rows, boards, status, elapsed, top):
 # ---------------------------------------------------------------- 通知
 
 def notify(title, message):
-    try:
-        script = ('display notification "%s" with title "%s"'
-                  % (message.replace('"', "'").replace('\n', ' '), title.replace('"', "'")))
-        subprocess.run(['osascript', '-e', script], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except Exception:
-        pass
+    """macOS 通知（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
+    mr.notify(title, '板块资金监控', message)
 
 
 # ---------------------------------------------------------------- 主流程

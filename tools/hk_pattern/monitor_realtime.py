@@ -617,8 +617,26 @@ CSV_FIELDS = ['时间', '代码', '名称', '板块', '现价', '涨跌幅%', '�
               '净额占成交额%', '超大单(万)', '大单(万)', '流入(亿)', '流出(亿)']
 
 
+NOTIFY_BIN = os.path.join(BASE, '_build/hk_notify/hk_notify.app/Contents/MacOS/hk_notify')
+
+
 def notify(title, subtitle, message):
-    """发 macOS 本地通知（失败不影响主流程）。"""
+    """发 macOS 本地通知（失败不影响主流程）。
+
+    <b>优先用 hk_notify</b>：osascript 的通知在系统里归属 Script Editor2，
+    且被标记为「匿名请求」，横幅可能不弹（只进通知中心历史）。
+    hk_notify 有独立 bundle id，走正规应用通道。
+    osascript 仅作回退。
+    """
+    args = [title, subtitle, message]
+    if os.path.exists(NOTIFY_BIN):
+        try:
+            subprocess.run([NOTIFY_BIN] + args, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=15)
+            return
+        except Exception:
+            pass
     try:
         script = ('display notification "%s" with title "%s" subtitle "%s"'
                   % (message.replace('"', "'"), title.replace('"', "'"),
