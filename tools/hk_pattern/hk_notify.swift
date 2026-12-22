@@ -84,6 +84,13 @@ if !subtitle.isEmpty {
 if !body.isEmpty {
     content.body = body
 }
+// <b>中断级别必须是 timeSensitive</b>：
+//   · passive（默认）只进通知中心列表，不弹横幅
+//   · active / timeSensitive 才会弹横幅
+// <b>注意</b>：timeSensitive 能穿透「完全静音」，
+// 但<b>穿不过「勿扰模式→延迟投递」</b>（实测仍为 delay delivery），
+// 那种情况下横幅一样不显示，必须先关掉勿扰模式。
+content.interruptionLevel = .timeSensitive
 // 用 nil trigger 表示立即投递
 let request = UNNotificationRequest(identifier: UUID().uuidString,
                                     content: content, trigger: nil)
