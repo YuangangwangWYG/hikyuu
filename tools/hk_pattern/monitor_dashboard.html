@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盘中监控看板</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+  background:#0d1117;color:#c9d1d9;
+  -webkit-font-smoothing:antialiased;
+}
+/* ── 顶栏 ─────────────────────────────── */
+header{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+  padding:10px 18px;background:#161b22;border-bottom:1px solid #30363d;
+}
+header h1{font-size:15px;margin:0;font-weight:600;color:#e6edf3;letter-spacing:.3px}
+.hstat{display:flex;align-items:center;gap:6px;font-size:12px;color:#8b949e}
+.hstat b{color:#c9d1d9;font-weight:600;font-variant-numeric:tabular-nums}
+#dot{width:8px;height:8px;border-radius:50%;background:#3fb950;
+  box-shadow:0 0 0 3px rgba(63,185,80,.15);transition:background .2s}
+#dot.stale{background:#d29922;box-shadow:0 0 0 3px rgba(210,153,34,.15)}
+#dot.err{background:#f85149;box-shadow:0 0 0 3px rgba(248,81,73,.15)}
+.spacer{flex:1}
+select,button{
+  font:12px/1.4 inherit;color:#c9d1d9;background:#21262d;
+  border:1px solid #30363d;border-radius:6px;padding:4px 9px;cursor:pointer;
+}
+select:hover,button:hover{background:#30363d;border-color:#484f58}
+/* ── 栅格 ─────────────────────────────── */
+main{padding:14px 18px 40px;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:14px;align-items:start}
+section{
+  background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden;
+  display:flex;flex-direction:column;
+}
+.shead{display:flex;align-items:baseline;gap:9px;
+  padding:9px 13px;border-bottom:1px solid #21262d;background:#1c2128}
+.shead h2{font-size:13px;margin:0;font-weight:600;color:#e6edf3}
+.shead .sub{font-size:11px;color:#6e7681;flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shead .cnt{font-size:11px;color:#8b949e;font-variant-numeric:tabular-nums;
+  background:#21262d;border:1px solid #30363d;border-radius:10px;padding:1px 8px}
+.stime{font-size:11px;color:#6e7681;padding:5px 13px;border-bottom:1px solid #21262d;
+  font-variant-numeric:tabular-nums}
+/* ── 表格 ─────────────────────────────── */
+.tw{overflow-x:auto;max-height:520px;overflow-y:auto}
+table{border-collapse:collapse;width:100%;font-size:12px}
+thead th{
+  position:sticky;top:0;z-index:2;background:#1c2128;
+  color:#8b949e;font-weight:600;text-align:right;white-space:nowrap;
+  padding:5px 8px;border-bottom:1px solid #30363d;
+}
+thead th:first-child,thead th.l{text-align:left}
+tbody td{padding:4px 8px;border-bottom:1px solid #21262d;text-align:right;
+  white-space:nowrap;font-variant-numeric:tabular-nums}
+tbody td.l{text-align:left}
+tbody tr:hover{background:#1c2128}
+.rk{color:#6e7681;width:30px;text-align:right!important}
+.code{color:#58a6ff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.nm{color:#e6edf3}
+.bd{color:#6e7681;font-size:11px}
+.pos{color:#f85149;font-weight:600}
+.neg{color:#3fb950;font-weight:600}
+.flat{color:#8b949e}
+.tag{display:inline-block;font-size:10px;line-height:1.6;padding:0 5px;
+  border-radius:3px;background:#21262d;border:1px solid #30363d;color:#8b949e;
+  margin-right:3px;white-space:nowrap}
+.hi{color:#e6edf3;font-weight:600}
+.grp{background:#21262d;color:#c9d1d9;font-size:11px;font-weight:600;letter-spacing:.6px;
+  text-align:left;padding:5px 8px;border-bottom:1px solid #30363d;border-left:3px solid #58a6ff}
+.empty{padding:22px 13px;text-align:center;color:#6e7681;font-size:12px}
+/* ── 看板样式表 ───────────────────────── */
+.cols{display:flex;gap:0}
+.cols>div{flex:1;min-width:0}
+.cols .lbl{font-size:10px;color:#6e7681;padding:5px 13px 0;letter-spacing:.4px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));
+  gap:1px;background:#30363d;border-bottom:1px solid #21262d}
+.kpi{background:#161b22;padding:7px 13px}
+.kpi .k{font-size:10px;color:#6e7681}
+.kpi .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+footer{padding:10px 18px 24px;color:#484f58;font-size:11px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>盘中监控看板</h1>
+  <div class="hstat"><span id="dot"></span><span>服务器时间 <b id="stime">--:--:--</b></span></div>
+  <div class="hstat">刷新间隔 <b id="ival">15</b> 秒</div>
+  <div class="hstat">数据时点 <b id="dtime">--</b></div>
+  <div class="spacer"></div>
+  <select id="ivsel">
+    <option value="5">5 秒</option>
+    <option value="10">10 秒</option>
+    <option value="15" selected>15 秒</option>
+    <option value="30">30 秒</option>
+    <option value="60">60 秒</option>
+  </select>
+  <button id="btn">立即刷新</button>
+</header>
+<main id="main"><div class="empty">加载中…</div></main>
+<footer>数据源：各监控落盘的时间戳快照 CSV ｜ 本页仅作监控展示，不构成投资建议</footer>
+
+<script>
+'use strict';
+// ── 工具 ──────────────────────────────────
+const $ = s => document.querySelector(s);
+function num(v, d = 2) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return isNaN(n) ? '-' : n.toFixed(d);
+}
+function int(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return isNaN(n) ? '-' : Math.round(n).toLocaleString('en-US');
+}
+function signed(v, d = 2) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (isNaN(n)) return '-';
+  return (n >= 0 ? '+' : '') + n.toFixed(d);
+}
+function cls(v) {
+  if (v === null || v === undefined || v === '') return 'flat';
+  const n = Number(v);
+  if (isNaN(n) || n === 0) return 'flat';
+  return n > 0 ? 'pos' : 'neg';
+}
+// 金额：万 → 亿
+function money(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (isNaN(n)) return '-';
+  return (n / 10000).toFixed(2);
+}
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ── 各区域的表格列定义 ───────────────────
+const COLS = {
+  alerts: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
+      { k: 'turnover', t: '换手%', f: v => num(v, 1) },
+      { k: 'vr', t: '量比', f: v => num(v, 2) },
+      { k: 'net', t: '净额(亿)', f: money, color: r => cls(r.net) },
+      { k: 'amount', t: '额(亿)', f: v => num(v, 1) },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      chg: signed(r.chg),
+      turnover: num(r.turnover, 1),
+      vr: num(r.vr, 2),
+      net: money(r.net),
+      amount: num(r.amount, 1),
+    }),
+  },
+  turnover: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'bar_ratio', t: '占昨量%', f: v => num(v, 1), hi: true },
+      { k: 'bar_vol', t: '5分钟量(手)', f: v => int(v) },
+      { k: 'prev_vol', t: '昨全天(手)', f: v => int(v) },
+      { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
+      { k: 'ratio', t: '换手倍数%', f: v => num(v, 0) },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      bar_ratio: num(r.bar_ratio, 1),
+      bar_vol: int(r.bar_vol),
+      prev_vol: int(r.prev_vol),
+      chg: signed(r.chg),
+      ratio: num(r.ratio, 0),
+    }),
+  },
+  flow: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'net', t: '净额(亿)', f: money, color: r => cls(r.net) },
+      { k: 'net_ratio', t: '占成交额%', f: v => num(v, 1) },
+      { k: 'xlarge', t: '超大单(亿)', f: money, color: r => cls(r.xlarge) },
+      { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
+      { k: 'turnover', t: '换手%', f: v => num(v, 1) },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      net: money(r.net),
+      net_ratio: num(r.net_ratio, 1),
+      xlarge: money(r.xlarge),
+      chg: signed(r.chg),
+      turnover: num(r.turnover, 1),
+    }),
+  },
+  vr_four: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'hit', t: '命中', f: v => (v ? v.toFixed(0) : '-'), hi: true },
+      { k: 'vr_amt', t: '放量倍数', f: v => num(v, 2) },
+      { k: 'vr_vol', t: '量占昨量%', f: v => num(v, 1) },
+      { k: 'turnover', t: '换手%', f: v => num(v, 1) },
+      { k: 'turn_prog', t: '换手进度%', f: v => num(v, 0) },
+      { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      hit: r.hit ? r.hit.toFixed(0) : '-',
+      vr_amt: num(r.vr_amt, 2),
+      vr_vol: num(r.vr_vol, 1),
+      turnover: num(r.turnover, 1),
+      turn_prog: num(r.turn_prog, 0),
+      chg: signed(r.chg),
+    }),
+  },
+  sector: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'name', t: '板块', cls: 'l nm' },
+      { k: 'board', t: '类别', cls: 'l bd' },
+      { k: 'net', t: '主力净流入(亿)', f: v => signed(v), color: r => cls(r.net) },
+      { k: 'net_ratio', t: '占成交额%', f: v => signed(v, 1), color: r => cls(r.net_ratio) },
+      { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
+      { k: 'amount', t: '成交额(亿)', f: v => num(v, 1) },
+      { k: 'leader', t: '领涨股', cls: 'l' },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      name: esc(r.name),
+      board: esc(r.board),
+      net: signed(r.net),
+      net_ratio: signed(r.net_ratio, 1),
+      chg: signed(r.chg),
+      amount: num(r.amount, 1),
+      leader: r.leader ? esc(r.leader) +
+        ' <span class="' + cls(r.leader_chg) + '">' + signed(r.leader_chg) + '%</span>' : '-',
+    }),
+  },
+  digest: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'flags', t: '命中路', cls: 'l' },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      flags: (r.flags || []).map(f => '<span class="tag">' + esc(f) + '</span>').join(''),
+    }),
+  },
+};
+
+// ── 渲染 ──────────────────────────────────
+function renderSection(sec) {
+  const spec = COLS[sec.kind] || COLS.alerts;
+  const el = document.createElement('section');
+  const head = document.createElement('div');
+  head.className = 'shead';
+  head.innerHTML = '<h2>' + esc(sec.title) + '</h2>' +
+    '<span class="sub">' + esc(sec.subtitle) + '</span>' +
+    '<span class="cnt">' + sec.count + ' 条</span>';
+  el.appendChild(head);
+
+  const st = document.createElement('div');
+  st.className = 'stime';
+  st.textContent = '数据时点 ' + (sec.snapshot_time || '-');
+  el.appendChild(st);
+
+  if (!sec.items || !sec.items.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = '暂无数据';
+    el.appendChild(e);
+    return el;
+  }
+
+  const tw = document.createElement('div');
+  tw.className = 'tw';
+  const tbl = document.createElement('table');
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  spec.cols.forEach(c => {
+    const th = document.createElement('th');
+    th.textContent = c.t;
+    if (c.cls && c.cls.indexOf('l') >= 0) th.className = 'l';
+    tr.appendChild(th);
+  });
+  thead.appendChild(tr);
+  tbl.appendChild(thead);
+
+  const tb = document.createElement('tbody');
+  sec.items.forEach(r => {
+    // 板块区域的分段标题行
+    if (r.group) {
+      const gr = document.createElement('tr');
+      const gtd = document.createElement('td');
+      gtd.colSpan = spec.cols.length;
+      gtd.className = 'grp';
+      gtd.textContent = r.group;
+      gr.appendChild(gtd);
+      tb.appendChild(gr);
+      return;
+    }
+    const cells = spec.cell(r);
+    const row = document.createElement('tr');
+    spec.cols.forEach(c => {
+      const td = document.createElement('td');
+      if (c.cls) td.className = c.cls;
+      // 红绿上色：列声明 color 时按该列的原始数值取符号
+      if (c.color) {
+        const k = c.color(r);
+        if (k) td.className = (td.className + ' ' + k).trim();
+      }
+      if (c.hi) td.className = (td.className + ' hi').trim();
+      td.innerHTML = cells[c.k] === undefined || cells[c.k] === null
+        ? '-' : cells[c.k];
+      row.appendChild(td);
+    });
+    tb.appendChild(row);
+  });
+  tbl.appendChild(tb);
+  tw.appendChild(tbl);
+  el.appendChild(tw);
+  return el;
+}
+
+function render(data) {
+  $('#stime').textContent = (data.server_time || '').slice(11);
+  const main = $('#main');
+  main.innerHTML = '';
+  let newest = '';
+  data.sections.forEach(sec => {
+    main.appendChild(renderSection(sec));
+    if (sec.snapshot_time && (!newest || sec.snapshot_time > newest)) {
+      newest = sec.snapshot_time;
+    }
+  });
+  $('#dtime').textContent = newest ? newest.slice(5, 16) : '-';
+}
+
+// ── 轮询 ──────────────────────────────────
+let timer = null;
+let inFlight = false;
+
+async function load() {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const r = await fetch('/api/data', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    render(data);
+    $('#dot').className = '';
+    $('#dot').title = '已连接';
+  } catch (e) {
+    $('#dot').className = 'err';
+    $('#dot').title = '连接失败：' + e.message;
+    const main = $('#main');
+    if (main.querySelector('.empty') && main.children.length === 1) {
+      main.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+    }
+  } finally {
+    inFlight = false;
+  }
+}
+
+function start() {
+  if (timer) clearInterval(timer);
+  const iv = Number($('#ivsel').value) || 15;
+  $('#ival').textContent = iv;
+  localStorage.setItem('hk_dash_interval', iv);
+  timer = setInterval(load, iv * 1000);
+  load();
+}
+
+$('#ivsel').addEventListener('change', start);
+$('#btn').addEventListener('click', load);
+
+const saved = localStorage.getItem('hk_dash_interval');
+if (saved) $('#ivsel').value = saved;
+else $('#ivsel').value = '__DEFAULT_REFRESH__';
+start();
+</script>
+</body>
+</html>
