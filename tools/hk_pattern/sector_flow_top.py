@@ -296,27 +296,40 @@ def _db_rows(rows):
 
 
 def write_csv(path, rows, boards):
+    """写全量板块快照：每个板块一行。
+
+    不能按 boards 的排行维度逐段写——boards 里同一类别会出现多次
+    （成交额/净流入/净流出/涨幅各一段），逐段写会让同一板块重复 4 次。
+    这里直接按 rows 原始顺序输出，排名列按各维度另行计算。
+    """
+    # 各维度的排名（同一板块在不同维度下名次不同）
+    ranks = {}
+    for label, key, rev in boards:
+        for i, r in enumerate(rank_list(rows, key, 10 ** 9, rev, label), 1):
+            ranks.setdefault((label, r['name']), {})[key] = i
+
     with open(path, 'w', newline='', encoding='utf-8-sig') as f:
         w = csv.writer(f)
         w.writerow(FIELDS)
-        for label, key, rev in boards:
-            for i, r in enumerate(rank_list(rows, key, 10 ** 9, rev, label), 1):
-                # 净流入占成交额比：主力净额(万元) / 成交额(元) → 需统一到万元
-                ratio = (r['net'] / (r['amount'] / 1e4) * 100) \
-                    if (r['net'] is not None and r['amount']) else None
-                w.writerow([
-                    label, i, r['name'],
-                    round(r['chg'], 2) if r['chg'] is not None else '',
-                    round(r['amount'] / 1e8, 3),
-                    round(r['net'] / 1e4, 2) if r['net'] is not None else '',
-                    round(r['inflow'] / 1e4, 2) if r['inflow'] is not None else '',
-                    round(r['outflow'] / 1e4, 2) if r['outflow'] is not None else '',
-                    round(ratio, 2) if ratio is not None else '',
-                    round(r['turnover'], 2) if r['turnover'] is not None else '',
-                    round(r['mcap'], 1) if r['mcap'] else '',
-                    round(r['total_mcap'], 1) if r['total_mcap'] else '',
-                    r['leader'],
-                    round(r['leader_chg'], 2) if r['leader_chg'] is not None else ''])
+        for r in rows:
+            label = r['board']
+            # 净流入占成交额比：主力净额(万元) / 成交额(元) → 需统一到万元
+            ratio = (r['net'] / (r['amount'] / 1e4) * 100) \
+                if (r['net'] is not None and r['amount']) else None
+            rk = ranks.get((label, r['name']), {})
+            w.writerow([
+                label, rk.get('amount', ''), r['name'],
+                round(r['chg'], 2) if r['chg'] is not None else '',
+                round(r['amount'] / 1e8, 3),
+                round(r['net'] / 1e4, 2) if r['net'] is not None else '',
+                round(r['inflow'] / 1e4, 2) if r['inflow'] is not None else '',
+                round(r['outflow'] / 1e4, 2) if r['outflow'] is not None else '',
+                round(ratio, 2) if ratio is not None else '',
+                round(r['turnover'], 2) if r['turnover'] is not None else '',
+                round(r['mcap'], 1) if r['mcap'] else '',
+                round(r['total_mcap'], 1) if r['total_mcap'] else '',
+                r['leader'],
+                round(r['leader_chg'], 2) if r['leader_chg'] is not None else ''])
     print('CSV 已写入 %s' % path)
 
 

@@ -116,12 +116,17 @@ def collect(sources):
             print('  %s: 无快照' % label)
             continue
         if key == 'sector':
-            # 板块流按「净流入」与「净流出」两段取
+            # 板块流分「净流入」「净流出」两段，各自取 limit 条。
+            # 不能拼在一起再截断——那样会把流出板块截进流入榜单里。
             rows = [r for r in rows if r.get('类别') == '行业板块']
             inflow = [r for r in rows if _f(r.get('主力净流入(亿)')) > 0][:limit]
             outflow = sorted([r for r in rows if _f(r.get('主力净流入(亿)')) < 0],
                              key=lambda r: _f(r.get('主力净流入(亿)')))[:limit]
-            rows = inflow + outflow
+            out.append((key, label, mtime, inflow + outflow))
+            print('  %s: %d 行（快照 %s）'
+                  % (label, len(inflow) + len(outflow),
+                     mtime.strftime('%H:%M:%S') if mtime else '-'))
+            continue
         out.append((key, label, mtime, rows[:limit]))
         print('  %s: %d 行（快照 %s）'
               % (label, len(rows[:limit]), mtime.strftime('%H:%M:%S') if mtime else '-'))
