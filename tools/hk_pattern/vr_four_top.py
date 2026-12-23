@@ -456,7 +456,7 @@ args_min_hit = 2
 
 def notify(title, message):
     """macOS 通知（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
-    mr.notify(title, '量能四指标监控', message)
+    mr.notify(title, '量能四指标监控', message, group='量能四指标')
 
 
 def get_auction_records(codes, today, workers=12):
@@ -531,6 +531,11 @@ def main():
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
 
+    # 榜单去重：命中名单没变化就不重复推送（实测一天推了 503 次）
+    sig_path = os.path.join(args.snapshot_dir, 'vr_four_push_signatures.json')
+    pushed_sigs = mr.load_push_signatures(sig_path)
+    sig_date = datetime.now().strftime('%Y%m%d')
+
     while True:
         # 交易时段守卫：竞价模式需等到 09:25 撮合完成；live 模式限盘中
         if not args.always:
@@ -604,26 +609,34 @@ def main():
                            args.mode, status, el, base, args.top, args.min_hit)
 
         if args.notify and hits:
-            head = by_code[hits[0]]
-            summary = ('%s %s 放量%.2f 量占昨量%.1f%% 换手%.1f%%' % (
-                head['code'], head['name'], head['vr_amt'] or 0,
-                head['vr_vol'] or 0, head['turnover']))
-            notify('量能四指标命中 %d 只' % len(hits), summary)
-            lines = ['量能四指标命中≥%d 个（%s）' % (
-                args.min_hit, datetime.now().strftime('%m-%d %H:%M')), '']
-            for i, c in enumerate(hits, 1):
-                r = by_code[c]
-                names = [lab for k, lab, _ in INDICATORS if c in tops[k]]
-                lines.append('%2d. %s %s  命中%d  放量%6.2f  量占昨量%8.1f%%  '
-                             '换手%5.2f%%  进度%7.1f%%  %+6.2f%%' % (
-                                 i, c, (r['name'] or '')[:8], cnt[c],
-                                 r['vr_amt'] or 0, r['vr_vol'] or 0,
-                                 r['turnover'], r['turn_prog'] or 0, r['chg'] or 0))
-                lines.append('      %s' % ' + '.join(names))
-            p = mr.write_push_log(args.push_dir, 'vr_four_top_push',
-                                  '量能四指标命中 %d 只' % len(hits), lines)
-            if p:
-                print('  推送名单已写入 %s' % p)
+            # 榜单去重：命中名单与上一轮完全相同时不再重复推送
+            today_str = datetime.now().strftime('%Y%m%d')
+            if today_str != sig_date:
+                pushed_sigs = set()
+                sig_date = today_str
+            sig = mr.push_signature(hits)
+            if sig in pushed_sigs:
+                print('  命中名单与上次相同，跳过推送（%d 只）' % len(hits))
+            else:
+                pushed_sigs.add(sig)
+                mr.save_push_signatures(sig_path, pushed_sigs, today=sig_date)
+                lines = ['量能四指标命中≥%d 个（%s）' % (
+                    args.min_hit, datetime.now().strftime('%m-%d %H:%M')), '']
+                for i, c in enumerate(hits, 1):
+                    r = by_code[c]
+                    names = [lab for k, lab, _ in INDICATORS if c in tops[k]]
+                    lines.append('%2d. %s %s  命中%d  放量%6.2f  量占昨量%8.1f%%  '
+                                 '换手%5.2f%%  进度%7.1f%%  %+6.2f%%' % (
+                                     i, c, (r['name'] or '')[:8], cnt[c],
+                                     r['vr_amt'] or 0, r['vr_vol'] or 0,
+                                     r['turnover'], r['turn_prog'] or 0, r['chg'] or 0))
+                    lines.append('      %s' % ' + '.join(names))
+                # 面板正文给完整名单（摘要只够一行，看不到命中列表）
+                notify('量能四指标命中 %d 只' % len(hits), '\n'.join(lines))
+                p = mr.write_push_log(args.push_dir, 'vr_four_top_push',
+                                      '量能四指标命中 %d 只' % len(hits), lines)
+                if p:
+                    print('  推送名单已写入 %s' % p)
             store.write('vr_four', '量能四指标',
                         [{'code': c, 'name': by_code[c]['name'],
                           'board': by_code[c]['board'], 'price': by_code[c]['price'],

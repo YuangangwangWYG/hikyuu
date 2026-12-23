@@ -472,8 +472,11 @@ def write_html(path, rows, boards, status, elapsed, top):
 # ---------------------------------------------------------------- 通知
 
 def notify(title, message):
-    """macOS 通知（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
-    mr.notify(title, '板块资金监控', message)
+    """macOS 通知（复用 monitor_realtime 的实现，优先走 hk_notify）。
+
+    板块变化不做红色高亮：板块是背景信息，只有个股的新增才需要一眼可见。
+    """
+    mr.notify(title, '板块资金监控', message, group='板块资金', highlight=False)
 
 
 # ---------------------------------------------------------------- 主流程
@@ -516,6 +519,11 @@ def main():
 
     idle_since = None
     last_snap = [0.0]
+
+    # 榜单去重：上榜板块没变化就不重复推送（实测一天推了 524 次）
+    sig_path = os.path.join(args.snapshot_dir or '.', 'sector_push_signatures.json')
+    pushed_sigs = mr.load_push_signatures(sig_path)
+    sig_date = datetime.now().strftime('%Y%m%d')
 
     while True:
         if args.session_only:
@@ -585,14 +593,8 @@ def main():
         if args.notify:
             nets = [r for r in rows if r.get('net') is not None]
             if nets:
-                hi = max(nets, key=lambda r: r['net'])
-                lo = min(nets, key=lambda r: r['net'])
-                amt = max(rows, key=lambda r: r['amount'])
-                notify('板块资金异动',
-                       '%s 净流入%.1f亿 | %s 净流出%.1f亿 | %s 成交额%.0f亿' % (
-                           hi['name'], hi['net'] / 1e4, lo['name'], lo['net'] / 1e4,
-                           amt['name'], amt['amount'] / 1e8))
-                lines = ['板块资金异动（%s）' % datetime.now().strftime('%m-%d %H:%M'), '']
+                # 先算出榜单，再按名单判重（榜单没变就不重复推送）
+                sections = []
                 pushed = []
                 for label, key, rev in boards:
                     if key != 'net':
@@ -601,19 +603,36 @@ def main():
                     if not lst:
                         continue
                     title = '主力净流入 TOP%d' % args.top if rev else '主力净流出 TOP%d' % args.top
-                    lines.append('【%s · %s】' % (label, title))
-                    for i, r in enumerate(lst, 1):
-                        lines.append('%2d. %-10s  %+8.2f亿  成交额%8.1f亿  %+6.2f%%' % (
-                            i, r['name'], r['net'] / 1e4, r['amount'] / 1e8, r['chg'] or 0))
-                        pushed.append(r)
-                    lines.append('')
-                p = mr.write_push_log(args.push_dir, 'sector_flow_top_push',
-                                      '板块资金异动', lines)
-                if p:
-                    print('  推送名单已写入 %s' % p)
-                # 只落库真正进了推送榜单的板块（与「只写触发了提醒的」口径一致）
-                store.write('sector_flow', '板块资金流', _db_rows(pushed),
-                            list_type='top', reason='板块主力资金')
+                    sections.append((label, title, lst))
+                    pushed.extend(lst)
+
+                sig = mr.push_signature([r['name'] for _, _, lst in sections
+                                         for r in lst])
+                today_str = datetime.now().strftime('%Y%m%d')
+                if today_str != sig_date:
+                    pushed_sigs = set()
+                    sig_date = today_str
+                if sig in pushed_sigs:
+                    print('  榜单与上次相同，跳过推送（%d 个板块）' % len(pushed))
+                else:
+                    pushed_sigs.add(sig)
+                    mr.save_push_signatures(sig_path, pushed_sigs, today=sig_date)
+                    lines = ['板块资金异动（%s）' % datetime.now().strftime('%m-%d %H:%M'), '']
+                    for label, title, lst in sections:
+                        lines.append('【%s · %s】' % (label, title))
+                        for i, r in enumerate(lst, 1):
+                            lines.append('%2d. %-10s  %+8.2f亿  成交额%8.1f亿  %+6.2f%%' % (
+                                i, r['name'], r['net'] / 1e4, r['amount'] / 1e8, r['chg'] or 0))
+                        lines.append('')
+                    # 面板正文给完整名单（摘要只够一行，看不到板块榜单）
+                    notify('板块资金异动', '\n'.join(lines))
+                    p = mr.write_push_log(args.push_dir, 'sector_flow_top_push',
+                                          '板块资金异动', lines)
+                    if p:
+                        print('  推送名单已写入 %s' % p)
+                    # 只落库真正进了推送榜单的板块（与「只写触发了提醒的」口径一致）
+                    store.write('sector_flow', '板块资金流', _db_rows(pushed),
+                                list_type='top', reason='板块主力资金')
 
         if args.once:
             break

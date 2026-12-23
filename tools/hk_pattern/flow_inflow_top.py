@@ -322,6 +322,11 @@ def main():
     print('A 股白名单 %d 只' % len(meta))
 
     idle_since = None   # 进入休市等待的时刻
+
+    # 榜单去重：上榜名单没变化就不重复推送（实测一天推了 131 次）
+    sig_path = os.path.join(args.csv_dir or '.', 'flow_push_signatures.json')
+    pushed_sigs = mr.load_push_signatures(sig_path)
+    sig_date = datetime.now().strftime('%Y%m%d')
     try:
         while True:
             # 交易时段守卫：休市期间不取数（快照已冻结，净额不会变）
@@ -404,26 +409,37 @@ def main():
                 write_html(p, inflow, outflow, el, status, len(snap), len(rows), args.top)
 
             if args.notify and inflow:
-                head = inflow[0]
-                summary = ('%s %s 净流入%.1f亿 (%+.2f%%) | 第2名 %s' % (
-                    head['code'], head['name'], head['net'] / 1e8, head['chg'] or 0,
-                    inflow[1]['name'] if len(inflow) > 1 else '-'))
-                mr.notify('资金流入 TOP%d' % args.top, '全市场监控', summary)
-                lines = ['资金流入 TOP%d（%s）' % (args.top, datetime.now().strftime('%m-%d %H:%M')), '']
-                for i, r in enumerate(inflow, 1):
-                    lines.append('%2d. %s %s  %+7.1f亿  %+6.2f%%  换手%5.1f%%  %5.2f亿' % (
-                        i, r['code'], (r['name'] or '')[:8], r['net'] / 1e8,
-                        r['chg'] or 0, r['turnover'] or 0, r['amount'] / 1e8))
-                p = mr.write_push_log(args.push_dir, 'flow_inflow_top_push',
-                                      '资金流入 TOP%d' % args.top, lines)
-                if p:
-                    print('  推送名单已写入 %s' % p)
-                if args.dialog:
-                    show_dialog('资金流入 TOP%d' % args.top, '\n'.join(lines))
-                store.write('flow_inflow', '资金流入', inflow, list_type='inflow',
-                            reason='净流入%.2f亿' % (head['net'] / 1e8))
-                store.write('flow_inflow', '资金流出', outflow, list_type='outflow',
-                            reason='净流出%.2f亿' % (outflow[0]['net'] / 1e8) if outflow else '')
+                # 榜单去重：上榜名单与上一轮相同时不再重复推送
+                today_str = datetime.now().strftime('%Y%m%d')
+                if today_str != sig_date:
+                    pushed_sigs = set()
+                    sig_date = today_str
+                sig = mr.push_signature([r['code'] for r in inflow])
+                if sig in pushed_sigs:
+                    print('  榜单与上次相同，跳过推送（%d 只）' % len(inflow))
+                else:
+                    pushed_sigs.add(sig)
+                    mr.save_push_signatures(sig_path, pushed_sigs, today=sig_date)
+                    head = inflow[0]
+                    lines = ['资金流入 TOP%d（%s）' % (
+                        args.top, datetime.now().strftime('%m-%d %H:%M')), '']
+                    for i, r in enumerate(inflow, 1):
+                        lines.append('%2d. %s %s  %+7.1f亿  %+6.2f%%  换手%5.1f%%  %5.2f亿' % (
+                            i, r['code'], (r['name'] or '')[:8], r['net'] / 1e8,
+                            r['chg'] or 0, r['turnover'] or 0, r['amount'] / 1e8))
+                    # 面板正文给完整名单（摘要只够一行，看不到榜单）
+                    mr.notify('资金流入 TOP%d' % args.top, '全市场监控', '\n'.join(lines),
+                              group='资金流入')
+                    p = mr.write_push_log(args.push_dir, 'flow_inflow_top_push',
+                                          '资金流入 TOP%d' % args.top, lines)
+                    if p:
+                        print('  推送名单已写入 %s' % p)
+                    if args.dialog:
+                        show_dialog('资金流入 TOP%d' % args.top, '\n'.join(lines))
+                    store.write('flow_inflow', '资金流入', inflow, list_type='inflow',
+                                reason='净流入%.2f亿' % (head['net'] / 1e8))
+                    store.write('flow_inflow', '资金流出', outflow, list_type='outflow',
+                                reason='净流出%.2f亿' % (outflow[0]['net'] / 1e8) if outflow else '')
 
             if args.once:
                 break

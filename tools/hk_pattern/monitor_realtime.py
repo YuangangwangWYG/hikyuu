@@ -620,15 +620,27 @@ CSV_FIELDS = ['时间', '代码', '名称', '板块', '现价', '涨跌幅%', '�
 NOTIFY_BIN = os.path.join(BASE, '_build/hk_notify/hk_notify.app/Contents/MacOS/hk_notify')
 
 
-def notify(title, subtitle, message):
+def notify(title, subtitle, message, group=None, highlight=True):
     """发 macOS 本地通知（失败不影响主流程）。
 
     <b>优先用 hk_notify</b>：osascript 的通知在系统里归属 Script Editor2，
     且被标记为「匿名请求」，横幅可能不弹（只进通知中心历史）。
-    hk_notify 有独立 bundle id，走正规应用通道。
+    hk_notify 有独立 bundle id，走正规应用通道，
+    并由常驻面板进程以大窗口展示完整明细（横幅只显示一两行）。
     osascript 仅作回退。
+
+    <b>group</b>：面板按分组各开一个独立窗口，不同监控互不干扰；
+    不传则进默认窗口。
+
+    <b>highlight</b>：消息级红色高亮开关。个股类监控传 True，
+    面板按「个股是否首次出现」判色：第一次出现的股票标红，
+    该股再次出现时转为黑色。板块类监控传 False，整条消息保持黑色。
     """
     args = [title, subtitle, message]
+    if group:
+        args = ['--group', group] + args
+    if not highlight:
+        args = ['--no-highlight'] + args
     if os.path.exists(NOTIFY_BIN):
         try:
             subprocess.run([NOTIFY_BIN] + args, check=False,
@@ -720,6 +732,53 @@ def save_fired_state(path, codes, today=None):
                        'codes': sorted(codes)}, f)
     except Exception:
         pass
+
+
+def load_push_signatures(path, today=None):
+    """读取「今天已推送过的榜单指纹」集合。
+
+    榜单类监控（换手率榜/资金流入/量能四指标/板块资金）每轮都在算，
+    但榜单内容常常与上一轮完全一样（实测 sector_flow_top 一天推了 524 次）。
+    用「上榜标的集合的指纹」判重：指纹相同说明榜单没变化，不再重复推送。
+
+    指纹按交易日失效，跨日自动清空。
+    """
+    if not path:
+        return set()
+    today = today or datetime.now().strftime('%Y%m%d')
+    try:
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                payload = json.load(f)
+            if payload.get('date') == today:
+                return set(payload.get('signatures') or [])
+    except Exception:
+        pass
+    return set()
+
+
+def save_push_signatures(path, signatures, today=None):
+    """保存「今天已推送过的榜单指纹」。"""
+    if not path:
+        return
+    try:
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'date': today or datetime.now().strftime('%Y%m%d'),
+                       'signatures': sorted(signatures)}, f)
+    except Exception:
+        pass
+
+
+def push_signature(codes):
+    """由上榜标的集合算出榜单指纹。
+
+    只用标的代码，不含数值 —— 榜单的「成员」变了才需要再推一次；
+    同一批标的的数值波动（量比从 18 变成 20）不再重复打扰。
+    """
+    return '|'.join(sorted(codes))
 
 
 def write_csv(path, rows, append=True):
@@ -1201,7 +1260,7 @@ def main():
                                r['price'] or 0, r['chg'] or 0))
                     print('  ★ 推送: %s' % msg)
                     notify('%s %s 换手异动' % (r['code'], (r['name'] or '')[:6]),
-                           '全市场监控', msg)
+                           '全市场监控', msg, group='换手异动')
                     push_lines.append('%s %s  换手%.1f%%  进度%.0f%%  %+.2f%%' % (
                         r['code'], (r['name'] or '')[:8], tv, tp, r['chg'] or 0))
                     if pushed >= args.notify_top:

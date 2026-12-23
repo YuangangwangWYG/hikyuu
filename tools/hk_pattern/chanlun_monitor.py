@@ -443,7 +443,7 @@ def save_fired(path, fired):
 def notify(title, subtitle, message):
     """macOS 通知栏（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
     import monitor_realtime as mr
-    mr.notify(title, subtitle, message)
+    mr.notify(title, subtitle, message, group='缠论背驰')
 
 
 # ──────────────────────────────────────────────
@@ -599,7 +599,7 @@ def cmd_serve(args):
                                      % (r[1], r[2] or '', r[4], r[6]))
                 notify('缠论背驰 %d 条' % len(picked),
                        datetime.now().strftime('%H:%M:%S'),
-                       ' ｜ '.join(lines)[:400])
+                       '\n'.join(lines))
                 print('[%s] 新信号 %d 条（共振 %d / 背驰 %d），推送 %d 条'
                       % (datetime.now().strftime('%H:%M:%S'), len(fresh),
                          len(res_first), len(div_rest), len(picked)))

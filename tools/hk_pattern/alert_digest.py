@@ -44,6 +44,11 @@ import monitor_realtime as mr  # noqa: E402  （复用其交易时段判断）
 
 SNAP_DIR = '/Users/whyszsy/hikyuu/monitor_snapshots'
 
+# 行级颜色标记（与 hk_notify.swift 保持一致，渲染时会被去掉）：
+# MARK_BLACK 该行强制黑色 —— 板块是背景信息，不随个股的新增一起变红
+MARK_BLACK = '\u0001'
+MARK_RED = '\u0002'
+
 # 源 → (中文名, 快照文件名前缀, 每路取几行)
 SOURCES = {
     'alerts': ('全市场异动', 'realtime/realtime_monitor', 12),
@@ -134,7 +139,10 @@ def collect(sources):
 
 
 def build_text(collected, show_all=True):
-    """生成推送正文。"""
+    """生成推送正文。
+
+    板块段落加「强制黑色」标记：板块是背景信息，不随个股的新增一起变红。
+    """
     lines = []
     for key, label, mtime, rows in collected:
         lines.append('【%s】%s' % (label, mtime.strftime('%H:%M') if mtime else ''))
@@ -142,6 +150,22 @@ def build_text(collected, show_all=True):
             lines.append('  （无数据）')
             continue
         fmt = SOURCE_ROWS[key]
+        if key == 'sector':
+            # 分段标注，读者才知道哪几行是流入、哪几行是流出
+            idx = 0
+            cur = None
+            for r in rows:
+                s = '流入' if _f(r.get('主力净流入(亿)')) > 0 else '流出'
+                if s != cur:
+                    cur = s
+                    lines.append(MARK_BLACK + '  ── 主力净%s ──' % s)
+                idx += 1
+                try:
+                    lines.append(MARK_BLACK + '%2d. %s' % (idx, fmt(r)))
+                except Exception:
+                    pass
+            lines.append('')
+            continue
         for i, r in enumerate(rows, 1):
             try:
                 lines.append('%2d. %s' % (i, fmt(r)))
@@ -181,7 +205,7 @@ def merge_codes(collected):
 
 def notify(title, subtitle, message):
     """macOS 通知栏（复用 monitor_realtime 的实现，优先走 hk_notify）。"""
-    mr.notify(title, subtitle, message)
+    mr.notify(title, subtitle, message, group='异动汇总')
 
 
 def show_dialog(title, message):
@@ -236,6 +260,12 @@ def main():
 
     seen = set()
     idle_since = None   # 进入休市等待的时刻
+
+    # 推送去重：榜单无变化时不重复推送（实测一天推了 186 次）
+    sig_path = os.path.join(args.out_dir or '.', 'digest_push_signatures.json')
+    pushed_sigs = mr.load_push_signatures(sig_path)
+    sig_date = datetime.now().strftime('%Y%m%d')
+
     while True:
         # 交易时段守卫：休市期间快照已冻结，重复汇总只是重复推送同一份内容
         if args.session_only:
@@ -285,21 +315,36 @@ def main():
 
         if args.notify:
             summary = build_summary(collected)
-            if args.out_dir:
-                p = os.path.join(
-                    args.out_dir,
-                    'alert_digest_%s.txt'
-                    % datetime.now().strftime('%Y%m%d_%H%M%S'))
-                write_digest(p, '%s\n\n%s' % (payload, text))
-                print('完整清单已写入 %s' % p)
-            notify('异动清单 %d 路 · 新进 %d 只' % (len(collected), len(fresh)),
-                   datetime.now().strftime('%H:%M:%S'),
-                   ('%s | %s' % (summary, payload.replace('\n', ' ')))[:480])
-            print('已推送通知：%s' % summary)
-            if args.dialog:
-                show_dialog('异动清单 %s' % datetime.now().strftime('%H:%M:%S'),
-                            '%s\n\n%s' % (payload, text))
-                print('已弹对话框')
+            # 汇总推送去重：各路榜单都没变化时不再重复推送完整清单
+            # （实测一天推了 186 次，内容几乎完全相同）
+            sig = mr.push_signature([c for c, _ in sorted(now_codes.items())])
+            today_str = datetime.now().strftime('%Y%m%d')
+            if today_str != sig_date:
+                pushed_sigs = set()
+                sig_date = today_str
+            if sig in pushed_sigs:
+                print('榜单无变化，跳过推送')
+            else:
+                pushed_sigs.add(sig)
+                mr.save_push_signatures(sig_path, pushed_sigs, today=sig_date)
+                # 落盘/弹窗用无标记版本：控制字符会污染可读文本
+                plain_text = text.replace(MARK_BLACK, '').replace(MARK_RED, '')
+                if args.out_dir:
+                    p = os.path.join(
+                        args.out_dir,
+                        'alert_digest_%s.txt'
+                        % datetime.now().strftime('%Y%m%d_%H%M%S'))
+                    write_digest(p, '%s\n\n%s' % (payload, plain_text))
+                    print('完整清单已写入 %s' % p)
+                # 面板正文给完整清单（摘要只够一行，看不到各路榜单）
+                notify('异动清单 %d 路 · 新进 %d 只' % (len(collected), len(fresh)),
+                       datetime.now().strftime('%H:%M:%S'),
+                       '%s\n\n%s' % (summary, text))
+                print('已推送通知：%s' % summary)
+                if args.dialog:
+                    show_dialog('异动清单 %s' % datetime.now().strftime('%H:%M:%S'),
+                                '%s\n\n%s' % (payload, plain_text))
+                    print('已弹对话框')
 
         if args.once:
             break

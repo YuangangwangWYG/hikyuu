@@ -34,7 +34,7 @@ MONITORS = [
       '--html-dir', os.path.join(MS, 'realtime_html')],
      'realtime/realtime.log'),
     ('turnover_ratio_top',
-     ['turnover_ratio_top.py', '--interval', '300', '--top', '30', '--notify',
+     ['turnover_ratio_top.py', '--interval', '300', '--top', '20', '--notify',
       '--session-only', '--push-dir', PUSH, '--alert-db', DB,
       '--csv-dir', os.path.join(MS, 'turnover'),
       '--html-dir', os.path.join(MS, 'turnover_html')],
@@ -61,6 +61,10 @@ MONITORS = [
      'digest/digest.log'),
 ]
 
+# 常驻通知面板（不是 Python 监控，故单独登记）：
+# 监控的推送正文较长，横幅只显示一两行，面板才能看到完整明细。
+NOTIFY_APP = os.path.join(P, '_build/hk_notify/hk_notify.app/Contents/MacOS/hk_notify')
+
 
 def kill_old():
     """停掉同名旧进程，避免同一份监控跑两份。"""
@@ -68,8 +72,36 @@ def kill_old():
         subprocess.run(['pkill', '-f', 'tools/hk_pattern/' + name + '.py'],
                        check=False, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
+    # 通知面板
+    subprocess.run(['pkill', '-f', 'hk_notify daemon'],
+                   check=False, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
     # 等待其真正退出
     subprocess.run(['sleep', '2'], check=False)
+
+
+def start_notify_panel():
+    """启动常驻通知面板。
+
+    面板进程负责把推送正文以大窗口展示（横幅只显示一两行，看不到明细）。
+    未构建时跳过 —— 此时监控会降级回横幅方式，不会丢消息。
+    """
+    if not os.path.exists(NOTIFY_APP):
+        print('通知面板未构建（跳过）: %s' % NOTIFY_APP)
+        return None
+    log_path = os.path.join(MS, 'notify_panel.log')
+    log = open(log_path, 'a')
+    p = subprocess.Popen([NOTIFY_APP, 'daemon'],
+                         cwd=BASE, stdout=log, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    # 等面板写入 pid 文件，否则先启动的监控会误判 daemon 未运行而降级成横幅
+    pid_file = '/tmp/hk_notify_inbox/daemon.pid'
+    for _ in range(50):
+        time.sleep(0.1)
+        if os.path.exists(pid_file):
+            break
+    print('%-20s pid=%-6d log=%s' % ('notify_panel', p.pid, log_path), flush=True)
+    return p
 
 
 def main():
@@ -79,6 +111,9 @@ def main():
         os.makedirs(os.path.join(MS, d), exist_ok=True)
 
     kill_old()
+
+    # 面板先起：监控一旦推送就要求有面板可用，否则会降级成只有一行的横幅
+    panel = start_notify_panel()
 
     procs = []
     for name, args, log_rel in MONITORS:
@@ -90,6 +125,9 @@ def main():
             stdin=subprocess.DEVNULL, start_new_session=True)
         print('%-20s pid=%-6d log=%s' % (name, p.pid, log_path), flush=True)
         procs.append((name, p))
+
+    if panel is not None:
+        procs.append(('notify_panel', panel))
 
     print()
     print('已启动 %d 个进程。' % len(procs))
@@ -113,13 +151,18 @@ def supervise(procs):
                   % (datetime.now().strftime('%H:%M:%S'), name, rc),
                   flush=True)
             time.sleep(3)
-            args = next(a for n, a, _ in MONITORS if n == name)
-            log_rel = next(l for n, _, l in MONITORS if n == name)
-            log = open(os.path.join(MS, log_rel), 'a')
-            np = subprocess.Popen(
-                [PYTHON, '-u', os.path.join(P, args[0])] + args[1:],
-                cwd=BASE, stdout=log, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, start_new_session=True)
+            if name == 'notify_panel':
+                np = start_notify_panel()
+                if np is None:
+                    continue
+            else:
+                args = next(a for n, a, _ in MONITORS if n == name)
+                log_rel = next(l for n, _, l in MONITORS if n == name)
+                log = open(os.path.join(MS, log_rel), 'a')
+                np = subprocess.Popen(
+                    [PYTHON, '-u', os.path.join(P, args[0])] + args[1:],
+                    cwd=BASE, stdout=log, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, start_new_session=True)
             print('  → 重启 %s pid=%d' % (name, np.pid), flush=True)
             procs[i] = (name, np)
         time.sleep(10)
