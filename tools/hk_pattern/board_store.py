@@ -101,6 +101,20 @@ NAME_KEYS = ['名称', 'name', '板块', 'board']
 BOARD_KEYS = ['板块', '类别', 'board']
 RANK_KEYS = ['排名', 'rank', '命中指标数']
 
+# 落库形态的金额单位：实时写入用「元」（英文键），
+# CSV 回填用「万」或「亿」（中文键，列名带单位）。
+# 读取时按<b>实际命中的那个键</b>决定倍数 —— 候选列表里同时有
+# 英文键和中文列名，按列表判断会把英文键也乘一遍。
+AMOUNT_SCALE = {
+    '全单净额(万)': 1e4,
+    '超大单(万)': 1e4,
+    '超大单净额(万)': 1e4,
+    '主力净流入(亿)': 1e8,
+    '成交额(亿)': 1e8,
+    '5分钟成交额(亿)': 1e8,
+    '全单净额(元)': 1.0,
+}
+
 
 # 落库时金额统一换算成「元」。
 # 各监控的行结构单位不统一：个股类的 net 是「元」，而 surge 与 sector
@@ -301,6 +315,136 @@ class BoardStore:
             except Exception:
                 pass
             return 0
+
+    def diff_batches(self, kind, old_batch_id, new_batch_id):
+        old_rows = self.rows_of(old_batch_id)
+        new_rows = self.rows_of(new_batch_id)
+        old_dict = {row['code']: row for row in old_rows}
+        new_dict = {row['code']: row for row in new_rows}
+
+        entered = []
+        left = []
+        changed = []
+
+        for code in new_dict:
+            new_row = new_dict[code]
+            old_row = old_dict.get(code)
+            if old_row is None:
+                entered.append(self._format_diff_row(new_row, old_row))
+            else:
+                if self._is_changed(old_row, new_row):
+                    changed.append(self._format_diff_row(new_row, old_row))
+                else:
+                    pass
+
+        for code in old_dict:
+            new_row = new_dict.get(code)
+            old_row = old_dict[code]
+            if new_row is None:
+                left.append(self._format_diff_row(new_row, old_row))
+            else:
+                pass
+
+        entered.sort(key=lambda x: x['rank'])
+        left.sort(key=lambda x: x['rank'])
+        changed.sort(key=lambda x: x['rank'])
+
+        return {'entered': entered, 'left': left, 'changed': changed}
+
+    def _format_diff_row(self, new_row, old_row):
+        if new_row is None and old_row is None:
+            return None
+
+        result = {}
+
+        # 初始化 'old' 和 'new' 为 None
+        result['old'] = None
+        result['new'] = None
+
+        # 处理 new_row 存在的情况
+        if new_row is not None:
+            result['code'] = new_row['code']
+            result['name'] = new_row['name']
+            result['rank'] = new_row['rank']
+            result['new'] = self._extract_key_values(new_row)
+        else:
+            result['code'] = old_row['code']
+            result['name'] = old_row['name']
+            result['rank'] = old_row['rank']
+            result['old'] = self._extract_key_values(old_row)
+
+        # 如果 old_row 和 new_row 都存在，补充 old_rank 和 new_rank
+        if old_row is not None and new_row is not None:
+            result['old_rank'] = old_row['rank']
+            result['new_rank'] = new_row['rank']
+            result['old'] = self._extract_key_values(old_row)
+            result['new'] = self._extract_key_values(new_row)
+
+        return result
+
+    def _is_changed(self, old_row, new_row):
+        if old_row['rank'] != new_row['rank']:
+            return True
+
+        old_values = self._extract_key_values(old_row)
+        new_values = self._extract_key_values(new_row)
+
+        for key in ['price', 'chg', 'net', 'amount']:
+            if old_values.get(key) != new_values.get(key):
+                return True
+
+        return False
+
+    def _extract_key_values(self, row):
+        payload = row.get('payload')
+        if not payload:
+            return {}
+
+        try:
+            payload_dict = json.loads(payload)
+        except json.JSONDecodeError:
+            return {}
+
+        price_keys = ['price', '现价']
+        chg_keys = ['chg', '涨跌幅%', '当日涨幅%']
+        net_keys = ['net', '全单净额(元)', '全单净额(万)', '主力净流入(亿)']
+        amount_keys = ['amount', '成交额(亿)']
+
+        price = self._plain(payload_dict, price_keys)
+        chg = self._plain(payload_dict, chg_keys)
+        net = self._amount(payload_dict, net_keys)
+        amount = self._amount(payload_dict, amount_keys)
+
+        return {
+            'price': price,
+            'chg': chg,
+            'net': net,
+            'amount': amount
+        }
+
+    def _amount(self, payload, keys):
+        for k in keys:
+            v = payload.get(k)
+            if v is None or v == '':
+                continue
+            n = self._num(v)
+            if n is None:
+                return None
+            return n * AMOUNT_SCALE.get(k, 1.0)
+        return None
+
+    def _plain(self, payload, keys):
+        for k in keys:
+            v = payload.get(k)
+            if v is not None and v != '':
+                return self._num(v)
+        return None
+
+    def _num(self, v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
 
     def _query(self, sql, args=()):
         """只读查询：用独立的短连接（见 _read_conn 的说明）。"""
