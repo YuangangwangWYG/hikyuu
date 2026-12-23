@@ -29,7 +29,8 @@
     → source='flow_inflow', list_type='inflow'（净额>0）/ 'outflow'（净额<0）
       实时落库是<b>整个榜单</b>（不只 TOP N），故按 CSV 全量回填。
 
-  turnover_ratio_top.csv 时间,代码,名称,板块,现价,涨跌幅%,换手%,昨日换手%,
+  turnover_ratio_top.csv 时间,代码,名称,板块,现价,涨跌幅%,5分钟量(手),
+                         5分钟量占昨量%,昨日全天量(手),换手%,昨日换手%,
                          换手倍数%,成交额(亿),全单净额(万),净额占成交额%,
                          量比(分时口径)
     → source='turnover_ratio', list_type='top'
@@ -148,14 +149,14 @@ def rows_from_flow(path):
 
 
 def rows_from_turnover(path):
-    """换手率倍数榜 → alert_event 行。"""
+    """5 分钟量占昨量榜 → alert_event 行。"""
     out = []
     for row in read_csv(path):
-        ratio = num(row.get('换手倍数%'))
+        ratio = num(row.get('5分钟量占昨量%'))
         net_wan = num(row.get('全单净额(万)'))
         out.append(dict(
             ts=ts_of(path, row), source='turnover_ratio',
-            source_cn='换手率倍数', list_type='top', rank=None,
+            source_cn='5分钟量占昨量', list_type='top', rank=None,
             code=(row.get('代码') or '').strip().zfill(6),
             name=row.get('名称'), board=row.get('板块'),
             price=num(row.get('现价')), chg=num(row.get('涨跌幅%')),
@@ -165,8 +166,12 @@ def rows_from_turnover(path):
             net_ratio=num(row.get('净额占成交额%')),
             vr=num(row.get('量比(分时口径)')),
             turn_prog=None,
-            reason='换手倍数%.0f%%' % ratio if ratio is not None else '换手率异动',
-            extra=dict(turn_prev=num(row.get('昨日换手%')), ratio=ratio),
+            reason='占昨量%.1f%%' % ratio if ratio is not None else '5分钟放量异动',
+            extra=dict(turn_prev=num(row.get('昨日换手%')),
+                       ratio=num(row.get('换手倍数%')),
+                       bar_vol=num(row.get('5分钟量(手)')),
+                       bar_ratio=ratio,
+                       prev_vol=num(row.get('昨日全天量(手)'))),
         ))
     return out
 

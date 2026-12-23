@@ -88,7 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_alert_ts ON alert_event(ts);
 EXTRA_FIELDS = {
     'realtime_alert': ['progress', 'xlarge', 'large', 'in_amount', 'out_amount',
                        'vr', 'alert_reasons'],
-    'turnover_ratio': ['turn_prev', 'ratio', 'vr'],
+    'turnover_ratio': ['turn_prev', 'ratio', 'vr', 'bar_vol', 'bar_ratio', 'prev_vol'],
     'flow_inflow': ['xlarge_net', 'large_net', 'net_mcap'],
     'vr_four': ['vr_amt', 'vr_vol', 'turn_prog', 'hit_count', 'hit_names'],
     'sector_flow': ['inflow', 'outflow', 'total_mcap', 'leader', 'leader_chg'],

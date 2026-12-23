@@ -31,7 +31,7 @@ OUT_DIR = '/Users/whyszsy/hikyuu/outputs'
 # 监控口径的中文名与排序权重
 SOURCE_ORDER = [
     ('量能四指标', 'vr_four/top'),
-    ('换手率倍数', 'turnover_ratio/top'),
+    ('5分钟量占昨量', 'turnover_ratio/top'),
     ('资金流入', 'flow_inflow/inflow'),
     ('全市场异动', 'realtime_alert/alert'),
     ('资金流出', 'flow_inflow/outflow'),

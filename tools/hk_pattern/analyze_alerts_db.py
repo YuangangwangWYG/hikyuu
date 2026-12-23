@@ -33,7 +33,7 @@ OUT_DIR = '/Users/whyszsy/hikyuu/outputs'
 # 口径中文名 → 表里的 source/list_type
 SOURCES = [
     ('量能四指标', 'vr_four', 'top'),
-    ('换手率倍数', 'turnover_ratio', 'top'),
+    ('5分钟量占昨量', 'turnover_ratio', 'top'),
     ('资金流入', 'flow_inflow', 'inflow'),
     ('资金流出', 'flow_inflow', 'outflow'),
     ('全市场异动', 'realtime_alert', 'alert'),

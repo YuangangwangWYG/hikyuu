@@ -3,7 +3,7 @@
 
 <b>汇总的五路榜单</b>
   1. 全市场异动   monitor_realtime   放量+资金+涨幅同时满足（detect_alerts）
-  2. 换手率倍数   turnover_ratio_top 换手率 ÷ 昨日全天换手率 的倍数
+  2. 5分钟量占昨量 turnover_ratio_top 最近一根已完成 5min bar 量 ÷ 昨日全天量
   3. 资金流入     flow_inflow_top    全单净额 TOP N
   4. 量能四指标   vr_four_top        四指标各 TOP N，命中 ≥2 个
   5. 板块资金流   sector_flow_top    板块主力净流入/流出
@@ -47,7 +47,7 @@ SNAP_DIR = '/Users/whyszsy/hikyuu/monitor_snapshots'
 # 源 → (中文名, 快照文件名前缀, 每路取几行)
 SOURCES = {
     'alerts': ('全市场异动', 'realtime/realtime_monitor', 12),
-    'turnover': ('换手率倍数', 'turnover/turnover_ratio_top', 10),
+    'turnover': ('5分钟量占昨量', 'turnover/turnover_ratio_top', 10),
     'flow': ('资金流入', 'flow/flow_inflow_top', 10),
     'vr_four': ('量能四指标', 'vr_four/vr_four_top', 10),
     'sector': ('板块资金流', 'sector/sector_flow_top', 8),
@@ -59,10 +59,10 @@ SOURCE_ROWS = {
         r.get('代码', ''), (r.get('名称') or '')[:8], r.get('板块', ''),
         _f(r.get('涨跌幅%')), _f(r.get('换手%')), _f(r.get('量比(分时口径)')),
         _f(r.get('全单净额(万)')), _f(r.get('成交额(亿)'))),
-    'turnover': lambda r: '%-7s %-9s %-4s 换手%6.2f%%(昨%5.2f%%) 倍数%7.0f%%  %+6.2f%%  %6.2f亿' % (
+    'turnover': lambda r: '%-7s %-9s %-4s 占昨量%6.2f%%  5分钟%8.0f手  昨%9.0f手  %+6.2f%%' % (
         r.get('代码', ''), (r.get('名称') or '')[:8], r.get('板块', ''),
-        _f(r.get('换手%')), _f(r.get('昨日换手%')), _f(r.get('换手倍数%')),
-        _f(r.get('涨跌幅%')), _f(r.get('成交额(亿)'))),
+        _f(r.get('5分钟量占昨量%')), _f(r.get('5分钟量(手)')),
+        _f(r.get('昨日全天量(手)')), _f(r.get('涨跌幅%'))),
     'flow': lambda r: '%-7s %-9s %-4s 净额%+9.0f万 占成交额%6.1f%%  超大单%+8.0f万  %+6.2f%%  %6.2f亿' % (
         r.get('代码', ''), (r.get('名称') or '')[:8], r.get('板块', ''),
         _f(r.get('全单净额(万)')), _f(r.get('净额占成交额%')),
