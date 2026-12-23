@@ -59,6 +59,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from alert_store import AlertStore  # noqa: E402
+from board_store import BoardStore  # noqa: E402
 
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 STOCK_DB = os.path.join(DATA, 'stock.db')
@@ -1106,6 +1107,8 @@ def main():
                     help='告警落库路径（sqlite）')
     ap.add_argument('--snapshot-interval', type=int, default=300,
                     help='快照落盘间隔（秒），与主循环间隔独立')
+    ap.add_argument('--board-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/boards.db',
+                    help='榜单时序落库路径（sqlite，每轮留档）')
     args = ap.parse_args()
 
     print('实时监控启动 | 间隔 %d 秒 | 数据源: 新浪全市场快照（当日实时）' % args.interval)
@@ -1129,6 +1132,11 @@ def main():
     fired_date = datetime.now().strftime('%Y%m%d')   # 去重集合所属的交易日
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
+    board_store = BoardStore(args.board_db) if args.board_db else None
+    if board_store and board_store.conn:
+        print('榜单时序落库：%s（可用）' % args.board_db)
+    elif args.board_db:
+        print('榜单时序落库：%s（不可用）' % args.board_db)
     idle_since = None   # 进入休市等待的时刻
     # 起点回退一个快照间隔，使首轮就落盘一次（否则要等满一个间隔才有文件）
     last_snapshot = datetime.now() - timedelta(seconds=args.snapshot_interval)
@@ -1304,6 +1312,18 @@ def main():
                 p = timestamped_path(os.path.join(args.csv_dir, 'realtime_monitor.csv'))
                 write_csv(p, inflow + outflow + to_top, append=False)
                 print('本轮 CSV 快照已写入 %s' % p)
+            # 时序落库：每轮都留档，供看板做迭代呈现与历史回看
+            # 只留三个榜单的前 N 名（全量是 6000+ 只/轮，存全量一年会到 GB 级）
+            if due and args.board_db:
+                db_rows = []
+                for lst in (inflow, outflow, to_top):
+                    for r in lst[:args.top]:
+                        d = dict(r)
+                        d['rank'] = len(db_rows) + 1
+                        db_rows.append(d)
+                bid = board_store.write('alerts', '全市场异动', db_rows)
+                if bid:
+                    print('本轮已入库：%s（%d 行）' % (bid, len(db_rows)))
             if due and args.html_dir:
                 p = timestamped_path(os.path.join(args.html_dir, 'realtime_monitor.html'))
                 write_html(p, rows, alerts, inflow, outflow, to_top, el, status)

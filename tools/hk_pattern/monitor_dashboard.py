@@ -54,7 +54,10 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
+from board_store import BoardStore  # noqa: E402
+
 SNAP_DIR = '/Users/whyszsy/hikyuu/monitor_snapshots'
+BOARD_DB = os.path.join(SNAP_DIR, 'boards.db')
 HTML_PATH = os.path.join(BASE, 'monitor_dashboard.html')
 HOME_PATH = os.path.join(BASE, 'monitor_home.html')
 DEFAULT_AUTH_FILE = os.path.expanduser('~/.hikyuu/dashboard_auth.json')
@@ -488,6 +491,164 @@ def collect_one(kind):
     return None
 
 
+# ──────────────────────────────────────────────
+#  时序库读取（迭代呈现的数据源）
+
+# 各榜单的落库种类 → 展示名与行字段映射
+DB_KINDS = {
+    'alerts': '全市场异动',
+    'surge': '急拉榜',
+    'turnover': '5 分钟量榜',
+    'flow': '资金流入',
+    'vr_four': '量能四指标',
+    'sector': '板块资金',
+}
+
+
+def _row_payload(r):
+    """把落库的一行还原成结构化数据。
+
+    payload 里存的是各监控的原生字段（英文键），这里统一成
+    看板用的中文字段名，便于前端一套代码渲染所有榜单。
+    """
+    try:
+        p = json.loads(r.get('payload') or '{}')
+    except Exception:
+        p = {}
+
+    def g(*keys):
+        for k in keys:
+            v = p.get(k)
+            if v is not None and v != '':
+                return v
+        return None
+
+    def gy(*keys):
+        """取金额并统一换算成「元」。
+
+        必须按<b>实际命中的那个键</b>决定倍数：英文键（net / amount）
+        的值已是「元」，中文键的值带单位（万 / 亿）。故先定位命中键，
+        再按该键的倍数换算。
+        """
+        for k in keys:
+            v = p.get(k)
+            if v is None or v == '':
+                continue
+            n = fnum(v)
+            if n is None:
+                return None
+            return n * AMOUNT_SCALE.get(k, 1.0)
+        return None
+
+    code = g('code', '代码') or r.get('code') or ''
+    name = g('name', '名称') or r.get('name') or ''
+    board = g('board', '板块', '类别') or r.get('board') or ''
+    out = {
+        'rank': r.get('rank'),
+        'code': code,
+        'name': name or board,
+        'board': board,
+        'price': fnum(g('price', '现价')),
+        'chg': fnum(g('chg', '涨跌幅%', '当日涨幅%')),
+        'turnover': fnum(g('turnover', '换手%', '换手率%')),
+        # 金额一律换算成「元」，前端只管显示
+        'net': gy('net', '全单净额(万)', '主力净流入(亿)'),
+        'net_ratio': fnum(g('net_ratio', '净额占成交额%', '净流入占成交额%')),
+        'amount': gy('amount', '成交额(亿)'),
+        'vr': fnum(g('vr', '量比(分时口径)')),
+        'turn_prog': fnum(g('turn_prog', '换手进度%')),
+        'flags': [],
+    }
+    # 各源的特有指标
+    out['chg5'] = fnum(g('chg5', '5分钟涨幅%'))
+    out['base_price'] = fnum(g('base_price', '基准价'))
+    out['base_label'] = g('base_label', '基准时刻') or ''
+    out['amt5'] = gy('amt5', '5分钟成交额(亿)')
+    out['bar_vol'] = fnum(g('bar_vol', '5分钟量(手)'))
+    out['bar_ratio'] = fnum(g('bar_ratio', '5分钟量占昨量%', '量占昨量比%'))
+    out['prev_vol'] = fnum(g('prev_vol', '昨日全天量(手)'))
+    out['ratio'] = fnum(g('ratio', '换手倍数%'))
+    out['xlarge'] = gy('xlarge_net', 'xlarge', '超大单净额(万)', '超大单(万)')
+    out['vr_amt'] = fnum(g('vr_amt', '放量倍数'))
+    out['vr_vol'] = fnum(g('vr_vol', '量占昨量比%'))
+    out['hit'] = fnum(g('hit_count', '命中指标数'))
+    out['hit_names'] = g('hit_names', '命中的指标') or ''
+    # 板块榜没有「代码」，用板块名作标识；领涨股单独取
+    out['leader'] = g('leader', '领涨股') or ''
+    out['leader_chg'] = fnum(g('leader_chg', '领涨股涨幅%'))
+    return out
+
+
+# 落库形态的金额单位：实时写入用「元」（英文键），
+# CSV 回填用「万」或「亿」（中文键，列名带单位）
+AMOUNT_SCALE = {
+    '全单净额(万)': 1e4,
+    '超大单(万)': 1e4,
+    '超大单净额(万)': 1e4,
+    '主力净流入(亿)': 1e8,
+    '成交额(亿)': 1e8,
+    '5分钟成交额(亿)': 1e8,
+}
+
+
+def build_section_db(store, kind, limit=20, rounds=6):
+    """从时序库取一个榜单的最近若干轮。
+
+    返回 {'kind','title','rounds':[{'batch_id','ts','items':[...]}, ...]}，
+    轮次按时间倒序（最新在前）。前端据此做迭代呈现：
+    每次刷新把新出现的那一轮追加到列表里，并标上时间戳。
+    """
+    title = DB_KINDS.get(kind, kind)
+    out = {
+        'kind': kind,
+        'title': title,
+        'subtitle': PAGE_DESC.get(kind, ''),
+        'count': 0,
+        'snapshot_time': '',
+        'items': [],
+        'rounds': [],
+    }
+    if store is None:
+        return out
+    data = store.rounds(kind, rounds)
+    for b in data:
+        items = [_row_payload(r) for r in b['rows'][:limit]]
+        if not out['snapshot_time']:
+            out['snapshot_time'] = b['ts']
+        out['rounds'].append({
+            'batch_id': b['batch_id'],
+            'ts': b['ts'],
+            'count': len(items),
+            'items': items,
+        })
+    if out['rounds']:
+        out['items'] = out['rounds'][0]['items']
+        out['count'] = out['rounds'][0]['count']
+    return out
+
+
+def collect_db(store, rounds=6):
+    """从时序库取全部榜单（主页与总览用）。"""
+    sections = []
+    for kind in DB_KINDS:
+        sections.append(build_section_db(store, kind, rounds=rounds))
+    # 异动汇总是各路榜单的合并结果，不在时序库里（它由 alert_digest 落 txt）
+    sections.append(build_digest())
+    return {
+        'server_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'sections': sections,
+    }
+
+
+def collect_one_db(store, kind, rounds=6):
+    """从时序库取单个榜单（独立页面用）。"""
+    if kind == 'digest':
+        return build_digest()
+    if kind not in DB_KINDS:
+        return None
+    return build_section_db(store, kind, rounds=rounds)
+
+
 def section_catalog():
     """主页用的目录：每个监控的种类、名称、简介与独立页地址。"""
     out = []
@@ -533,6 +694,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # 由 main() 注入的全局认证器
     auth = None
+    # 由 main() 注入的榜单时序库（读多轮数据用）
+    store = None
     # 待下发的会话 Cookie（由 _authorized 设置，_send 统一写出）
     _pending_cookie = None
 
@@ -668,7 +831,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/data':
             REQ_COUNT['data'] += 1
             try:
-                self._send(200, json.dumps(collect(), ensure_ascii=False),
+                # 有时序库就读库（可回看多轮），否则回退到读 CSV 快照
+                data = collect_db(self.store) if self.store else collect()
+                self._send(200, json.dumps(data, ensure_ascii=False),
                            'application/json; charset=utf-8')
             except Exception as e:
                 self._send(500, json.dumps({'error': str(e)}, ensure_ascii=False),
@@ -676,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith('/api/section/'):
             # 单个区域的数据（独立页面轮询用）
             kind = path[len('/api/section/'):].strip('/')
-            sec = collect_one(kind)
+            sec = collect_one_db(self.store, kind) if self.store else collect_one(kind)
             if sec is None:
                 self._send(404, json.dumps({'error': 'unknown section'}),
                            'application/json; charset=utf-8')
@@ -719,6 +884,12 @@ def main():
     ap.add_argument('--password', default='',
                     help='--init-auth 时的密码（不传则随机生成）')
     ap.add_argument('--once', action='store_true', help='只打印一次数据（自检）')
+    ap.add_argument('--board-db', default=BOARD_DB,
+                    help='榜单时序库路径（sqlite），用于回看多轮数据')
+    ap.add_argument('--rounds', type=int, default=6,
+                    help='每个榜单回看多少轮（迭代呈现的轮数）')
+    ap.add_argument('--purge-days', type=int, default=90,
+                    help='保留多少天的历史（0 = 不清理）')
     args = ap.parse_args()
 
     global DEFAULT_REFRESH
@@ -736,13 +907,29 @@ def main():
               % (args.port, args.user, pwd))
         return
 
+    # 时序库：各监控每轮都往里写，这里读出来做迭代呈现
+    store = BoardStore(args.board_db) if args.board_db else None
+    if store and store.conn:
+        print('榜单时序库：%s（可用，回看 %d 轮）' % (args.board_db, args.rounds))
+        # 库会一直涨（一天几百万行），定期清掉太老的历史
+        if args.purge_days:
+            n = store.purge(args.purge_days)
+            if n:
+                print('  已清理 %d 个超过 %d 天的历史批次'
+                      % (n, args.purge_days))
+    else:
+        store = None
+        print('榜单时序库：%s（不可用，回退到读 CSV 快照）' % args.board_db)
+
     if args.once:
-        data = collect()
+        data = collect_db(store, rounds=args.rounds) if store else collect()
         for s in data['sections']:
-            print('=== %s（%s）%d 条  快照 %s'
-                  % (s['title'], s['subtitle'], s['count'], s['snapshot_time']))
+            print('=== %s（%s）%d 条  快照 %s' % (
+                s['title'], s['subtitle'], s['count'], s['snapshot_time']))
             for it in s['items'][:5]:
                 print('   ', json.dumps(it, ensure_ascii=False))
+            if s.get('rounds'):
+                print('    历史轮次：%s' % ' | '.join(r['ts'][11:] for r in s['rounds']))
         return
 
     if not os.path.exists(HTML_PATH):
@@ -753,15 +940,16 @@ def main():
         sys.exit(1)
 
     # 启动前自检：能否读到快照
-    data = collect()
+    data = collect_db(store, rounds=args.rounds) if store else collect()
     total = sum(s['count'] for s in data['sections'])
     print('数据自检：%d 个区域，共 %d 条' % (len(data['sections']), total))
     for s in data['sections']:
-        print('  %-12s %3d 条  快照 %s'
-              % (s['title'], s['count'], s['snapshot_time'] or '-'))
+        print('  %-12s %3d 条  快照 %s' % (
+            s['title'], s['count'], s['snapshot_time'] or '-'))
 
     # 对外监听必须配账号密码：否则同网段任何设备都能看到盘口数据
     Handler.auth = AuthGuard(auth_path)
+    Handler.store = store
     if args.host in ('0.0.0.0', '::'):
         if not Handler.auth.enabled:
             print()

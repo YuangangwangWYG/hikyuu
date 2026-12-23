@@ -51,6 +51,7 @@ from datetime import datetime, timedelta
 import requests
 
 import monitor_realtime as mr
+from board_store import BoardStore
 
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
@@ -277,6 +278,8 @@ def build_rows(snap, meta, bars=None, baseline=None, min_amount=1e6,
             price=price, chg=x['chg'], amount=amt,
             base_price=base_price, base_label=base_label, chg5=chg5,
             turnover=x['turnover'], net=x['net'] or 0,
+            # 新浪快照的净额单位是「万」，落库时统一成「元」
+            net_wan=x['net'] or 0,
             net_ratio=x['net_ratio'] or 0, xlarge_net=x['xlarge_net'] or 0,
             vr=vr, amt5=amt5))
     return rows
@@ -348,6 +351,8 @@ def main():
     ap.add_argument('--session-only', action='store_true', help='只在交易时段取数')
     ap.add_argument('--baseline-cache', default='/tmp/hk_intraday_baseline.json',
                     help='分时量比基准缓存（量比口径）')
+    ap.add_argument('--board-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/boards.db',
+                    help='榜单时序落库路径（sqlite，每轮留档）')
     args = ap.parse_args()
 
     print('急拉监控启动 | 间隔 %d 秒 | 回看 %d 分钟' % (args.interval, args.lookback))
@@ -356,6 +361,11 @@ def main():
     marketids = {c: m for c, (_n, m) in meta.items()}
     baseline = mr.load_intraday_baseline(cache_path=args.baseline_cache)
     print('分时量比基准 %d 只' % len(baseline))
+    board_store = BoardStore(args.board_db) if args.board_db else None
+    if board_store and board_store.conn:
+        print('榜单时序落库：%s（可用）' % args.board_db)
+    elif args.board_db:
+        print('榜单时序落库：%s（不可用）' % args.board_db)
 
     sig_path = (os.path.join(args.snapshot_dir, 'surge_push_signatures.json')
                 if args.snapshot_dir else '')
@@ -409,6 +419,12 @@ def main():
             p = mr.timestamped_path(os.path.join(args.snapshot_dir, 'surge_5min_top'), '.csv')
             write_csv(p, rows, args.top)
             print('快照已写入 %s' % p)
+
+        # 时序落库：每轮都留档，供看板做迭代呈现与历史回看
+        if args.board_db and tops:
+            bid = board_store.write('surge', '急拉榜', tops)
+            if bid:
+                print('本轮已入库：%s' % bid)
 
         if args.notify and tops:
             today_str = datetime.now().strftime('%Y%m%d')

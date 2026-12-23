@@ -50,6 +50,7 @@ if BASE not in sys.path:
 
 import monitor_realtime as mr  # noqa: E402
 from alert_store import AlertStore  # noqa: E402
+from board_store import BoardStore  # noqa: E402
 
 H_TX = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://gu.qq.com/'}
 TX_HOSTS = ('ifzq.gtimg.cn', 'proxy.finance.qq.com/ifzqgtimg', 'web.ifzq.gtimg.cn')
@@ -517,6 +518,8 @@ def main():
                     help='快照落盘间隔（秒），0 表示不落盘')
     ap.add_argument('--always', action='store_true',
                     help='忽略交易时段守卫（调试用）')
+    ap.add_argument('--board-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/boards.db',
+                    help='榜单时序落库路径（sqlite，每轮留档）')
     args = ap.parse_args()
     args_min_hit = args.min_hit
     last_snap = [0.0]
@@ -530,6 +533,11 @@ def main():
              next(iter(base.values()))['last_date'] if base else '-'))
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
+    board_store = BoardStore(args.board_db) if args.board_db else None
+    if board_store and board_store.conn:
+        print('榜单时序落库：%s（可用）' % args.board_db)
+    elif args.board_db:
+        print('榜单时序落库：%s（不可用）' % args.board_db)
 
     # 榜单去重：命中名单没变化就不重复推送（实测一天推了 503 次）
     sig_path = os.path.join(args.snapshot_dir, 'vr_four_push_signatures.json')
@@ -607,6 +615,22 @@ def main():
                 write_csv(mr.timestamped_path(base_csv, '.csv'), rows, tops, cnt, hits)
                 write_html(mr.timestamped_path(base_html, '.html'), rows, tops, cnt, hits,
                            args.mode, status, el, base, args.top, args.min_hit)
+
+        # 时序落库：每轮都留档，供看板做迭代呈现与历史回看
+        if args.board_db and hits:
+            bid = board_store.write('vr_four', '量能四指标', [
+                {'rank': i, 'code': c, 'name': by_code[c]['name'],
+                 'board': by_code[c]['board'], 'price': by_code[c]['price'],
+                 'chg': by_code[c]['chg'], 'turnover': by_code[c]['turnover'],
+                 'amount': by_code[c]['cum_amt'],
+                 'vr_amt': by_code[c]['vr_amt'], 'vr_vol': by_code[c]['vr_vol'],
+                 'turn_prog': by_code[c]['turn_prog'],
+                 'hit_count': cnt[c],
+                 'hit_names': ' + '.join(lab for k, lab, _ in INDICATORS
+                                         if c in tops[k])}
+                for i, c in enumerate(hits, 1)])
+            if bid:
+                print('本轮已入库：%s' % bid)
 
         if args.notify and hits:
             # 榜单去重：命中名单与上一轮完全相同时不再重复推送

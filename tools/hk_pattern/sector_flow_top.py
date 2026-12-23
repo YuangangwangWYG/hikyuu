@@ -55,6 +55,7 @@ if BASE not in sys.path:
 
 import monitor_realtime as mr  # noqa: E402
 from alert_store import AlertStore  # noqa: E402
+from board_store import BoardStore  # noqa: E402
 
 H_TX = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://gu.qq.com/'}
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
@@ -499,10 +500,17 @@ def main():
                     help='告警落库路径（sqlite）')
     ap.add_argument('--snapshot-interval', type=int, default=300,
                     help='快照落盘间隔（秒），0 表示不落盘')
+    ap.add_argument('--board-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/boards.db',
+                    help='榜单时序落库路径（sqlite，每轮留档）')
     args = ap.parse_args()
 
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
+    board_store = BoardStore(args.board_db) if args.board_db else None
+    if board_store and board_store.conn:
+        print('榜单时序落库：%s（可用）' % args.board_db)
+    elif args.board_db:
+        print('榜单时序落库：%s（不可用）' % args.board_db)
 
     board_types = [b.strip() for b in args.boards.split(',') if b.strip()]
     for b in board_types:
@@ -589,6 +597,24 @@ def main():
                 last_snap[0] = t0
                 base_csv = os.path.join(args.snapshot_dir, 'sector_flow_top')
                 write_csv(mr.timestamped_path(base_csv, '.csv'), rows, boards)
+        # 时序落库：每轮都留档，供看板做迭代呈现与历史回看
+        # 只入库「净流入 TOP N + 净流出 TOP N」的板块，不存全量：
+        # 全量有 874 个板块/轮，一天下来库会长到 GB 级，
+        # 而看板只展示净流入/净流出两段榜单，存全量没有意义。
+        if args.board_db and rows:
+            db_rows = []
+            for label, key, rev in boards:
+                if key != 'net':
+                    continue
+                for r in rank_list(rows, key, args.top, rev, label):
+                    d = dict(r)
+                    d['rank'] = len(db_rows) + 1
+                    # 板块的 net 单位是「万」，落库时统一成「元」
+                    d['net_wan'] = d.pop('net', None)
+                    db_rows.append(d)
+            bid = board_store.write('sector', '板块资金', db_rows)
+            if bid:
+                print('本轮已入库：%s（%d 个板块）' % (bid, len(db_rows)))
 
         if args.notify:
             nets = [r for r in rows if r.get('net') is not None]

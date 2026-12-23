@@ -58,6 +58,7 @@ import requests
 
 import monitor_realtime as mr
 from alert_store import AlertStore
+from board_store import BoardStore
 
 DATA = '/Users/whyszsy/CodeBuddy/hikyuu-project/data'
 H_SINA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'}
@@ -629,11 +630,18 @@ def main():
                     help='同时弹对话框（默认只发通知栏，避免每轮弹窗打扰）')
     ap.add_argument('--alert-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/alerts.db',
                     help='告警落库路径（sqlite）')
+    ap.add_argument('--board-db', default='/Users/whyszsy/hikyuu/monitor_snapshots/boards.db',
+                    help='榜单时序落库路径（sqlite，每轮留档）')
     args = ap.parse_args()
 
     print('5 分钟量占昨量比 TOP%d 监控启动 | 间隔 %d 秒' % (args.top, args.interval))
     store = AlertStore(args.alert_db)
     print('告警落库：%s（%s）' % (args.alert_db, '可用' if store.conn else '不可用'))
+    board_store = BoardStore(args.board_db) if args.board_db else None
+    if board_store and board_store.conn:
+        print('榜单时序落库：%s（可用）' % args.board_db)
+    elif args.board_db:
+        print('榜单时序落库：%s（不可用）' % args.board_db)
     meta = load_meta()
     print('A 股白名单 %d 只' % len(meta))
     prev_vol = load_prev_vol()
@@ -713,6 +721,11 @@ def main():
                 p = mr.timestamped_path(os.path.join(args.csv_dir, 'turnover_ratio_top.csv'))
                 write_csv(p, top, append=False)
                 print('本轮 CSV 已写入 %s' % p)
+            # 时序落库：每轮都留档，供看板做迭代呈现与历史回看
+            if args.board_db and top:
+                bid = board_store.write('turnover', '5 分钟量榜', top)
+                if bid:
+                    print('本轮已入库：%s' % bid)
             if args.html:
                 write_html(args.html, rows, top, el, status, len(rows),
                            sum(1 for r in rows if r.get('bar_ratio') is not None),

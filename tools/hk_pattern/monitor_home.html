@@ -96,22 +96,22 @@ function cls(v) {
   if (isNaN(n) || n === 0) return 'flat';
   return n > 0 ? 'pos' : 'neg';
 }
-// 金额：万 → 亿
+// 金额：元 → 亿（服务端已统一成「元」）
 function money(v) {
   if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
-  return isNaN(n) ? '-' : (n / 10000).toFixed(2);
+  return isNaN(n) ? '-' : (n / 1e8).toFixed(2);
 }
 
 // 每个监控的图标与主指标（用于卡片上的预览数值）
-// 注意单位不统一：个股类的 net 是「万」，板块类的 net 已经是「亿」
+// 金额字段服务端已统一成「元」
 const META = {
   alerts: { ic: '⚡', key: 'chg', fmt: v => signed(v, 2) },
   surge: { ic: '🚀', key: 'chg5', fmt: v => signed(v, 2) },
   turnover: { ic: '📊', key: 'bar_ratio', fmt: v => num(v, 1) },
   flow: { ic: '💰', key: 'net', fmt: money },
   vr_four: { ic: '🎯', key: 'hit', fmt: v => num(v, 0) },
-  sector: { ic: '🏛', key: 'net', fmt: v => signed(v, 2) },
+  sector: { ic: '🏛', key: 'net', fmt: money },
   digest: { ic: '📋', key: null },
 };
 

@@ -54,6 +54,13 @@ section{
   background:#21262d;border:1px solid #30363d;border-radius:10px;padding:1px 8px}
 .stime{font-size:11px;color:#6e7681;padding:5px 13px;border-bottom:1px solid #21262d;
   font-variant-numeric:tabular-nums}
+/* 迭代呈现的轮次标题 */
+.rtime{font-size:11px;color:#8b949e;padding:6px 13px 4px;
+  background:#1c2128;border-bottom:1px solid #21262d;
+  font-variant-numeric:tabular-nums;letter-spacing:.3px;
+  position:sticky;top:0;z-index:1}
+.rtime.cur{color:#e6edf3;font-weight:600;
+  box-shadow:inset 3px 0 0 #58a6ff}
 /* ── 表格 ─────────────────────────────── */
 .tw{overflow-x:auto;max-height:520px;overflow-y:auto}
 table{border-collapse:collapse;width:100%;font-size:12px}
@@ -139,12 +146,12 @@ function cls(v) {
   if (isNaN(n) || n === 0) return 'flat';
   return n > 0 ? 'pos' : 'neg';
 }
-// 金额：万 → 亿
+// 金额：元 → 亿（服务端已统一成「元」）
 function money(v) {
   if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
   if (isNaN(n)) return '-';
-  return (n / 10000).toFixed(2);
+  return (n / 1e8).toFixed(2);
 }
 function esc(s) {
   return String(s === null || s === undefined ? '' : s)
@@ -162,7 +169,7 @@ const COLS = {
       { k: 'turnover', t: '换手%', f: v => num(v, 1) },
       { k: 'vr', t: '量比', f: v => num(v, 2) },
       { k: 'net', t: '净额(亿)', f: money, color: r => cls(r.net) },
-      { k: 'amount', t: '额(亿)', f: v => num(v, 1) },
+      { k: 'amount', t: '额(亿)', f: money },
     ],
     cell: r => ({
       rank: r.rank,
@@ -172,7 +179,7 @@ const COLS = {
       turnover: num(r.turnover, 1),
       vr: num(r.vr, 2),
       net: money(r.net),
-      amount: num(r.amount, 1),
+      amount: money(r.amount),
     }),
   },
   surge: {
@@ -184,7 +191,7 @@ const COLS = {
       { k: 'base_price', t: '5分前价', f: v => num(v, 2) },
       { k: 'price', t: '现价', f: v => num(v, 2) },
       { k: 'chg', t: '当日%', f: v => signed(v, 2), color: r => cls(r.chg) },
-      { k: 'amt5', t: '5分额(亿)', f: v => num(v, 2) },
+      { k: 'amt5', t: '5分额(亿)', f: money },
       { k: 'turnover', t: '换手%', f: v => num(v, 1) },
       { k: 'net', t: '净额(亿)', f: money, color: r => cls(r.net) },
     ],
@@ -196,7 +203,7 @@ const COLS = {
       base_price: num(r.base_price, 2),
       price: num(r.price, 2),
       chg: signed(r.chg, 2),
-      amt5: num(r.amt5, 2),
+      amt5: money(r.amt5),
       turnover: num(r.turnover, 1),
       net: money(r.net),
     }),
@@ -277,7 +284,7 @@ const COLS = {
       { k: 'net', t: '主力净流入(亿)', f: v => signed(v), color: r => cls(r.net) },
       { k: 'net_ratio', t: '占成交额%', f: v => signed(v, 1), color: r => cls(r.net_ratio) },
       { k: 'chg', t: '涨跌%', f: v => signed(v), color: r => cls(r.chg) },
-      { k: 'amount', t: '成交额(亿)', f: v => num(v, 1) },
+      { k: 'amount', t: '成交额(亿)', f: money },
       { k: 'leader', t: '领涨股', cls: 'l' },
     ],
     cell: r => ({
@@ -287,7 +294,7 @@ const COLS = {
       net: signed(r.net),
       net_ratio: signed(r.net_ratio, 1),
       chg: signed(r.chg),
-      amount: num(r.amount, 1),
+      amount: money(r.amount),
       leader: r.leader ? esc(r.leader) +
         ' <span class="' + cls(r.leader_chg) + '">' + signed(r.leader_chg) + '%</span>' : '-',
     }),
@@ -309,29 +316,7 @@ const COLS = {
 };
 
 // ── 渲染 ──────────────────────────────────
-function renderSection(sec) {
-  const spec = COLS[sec.kind] || COLS.alerts;
-  const el = document.createElement('section');
-  const head = document.createElement('div');
-  head.className = 'shead';
-  head.innerHTML = '<h2>' + esc(sec.title) + '</h2>' +
-    '<span class="sub">' + esc(sec.subtitle) + '</span>' +
-    '<span class="cnt">' + sec.count + ' 条</span>';
-  el.appendChild(head);
-
-  const st = document.createElement('div');
-  st.className = 'stime';
-  st.textContent = '数据时点 ' + (sec.snapshot_time || '-');
-  el.appendChild(st);
-
-  if (!sec.items || !sec.items.length) {
-    const e = document.createElement('div');
-    e.className = 'empty';
-    e.textContent = '暂无数据';
-    el.appendChild(e);
-    return el;
-  }
-
+function buildTable(spec, items) {
   const tw = document.createElement('div');
   tw.className = 'tw';
   const tbl = document.createElement('table');
@@ -347,7 +332,7 @@ function renderSection(sec) {
   tbl.appendChild(thead);
 
   const tb = document.createElement('tbody');
-  sec.items.forEach(r => {
+  items.forEach(r => {
     // 板块区域的分段标题行
     if (r.group) {
       const gr = document.createElement('tr');
@@ -378,7 +363,53 @@ function renderSection(sec) {
   });
   tbl.appendChild(tb);
   tw.appendChild(tbl);
-  el.appendChild(tw);
+  return tw;
+}
+
+function renderSection(sec) {
+  const spec = COLS[sec.kind] || COLS.alerts;
+  const el = document.createElement('section');
+  const head = document.createElement('div');
+  head.className = 'shead';
+  head.innerHTML = '<h2>' + esc(sec.title) + '</h2>' +
+    '<span class="sub">' + esc(sec.subtitle) + '</span>' +
+    '<span class="cnt">' + sec.count + ' 条</span>';
+  el.appendChild(head);
+
+  const st = document.createElement('div');
+  st.className = 'stime';
+  st.textContent = '数据时点 ' + (sec.snapshot_time || '-');
+  el.appendChild(st);
+
+  // 迭代呈现：库里有多轮时按时间戳逐轮列出，最新的在最上
+  const rounds = sec.rounds || [];
+  if (rounds.length > 1) {
+    rounds.forEach((rd, i) => {
+      const rh = document.createElement('div');
+      rh.className = 'rtime' + (i === 0 ? ' cur' : '');
+      rh.textContent = (i === 0 ? '最新 · ' : '历史 · ') + (rd.ts || '');
+      el.appendChild(rh);
+      if (rd.items && rd.items.length) {
+        el.appendChild(buildTable(spec, rd.items));
+      } else {
+        const e = document.createElement('div');
+        e.className = 'empty';
+        e.textContent = '该轮无数据';
+        el.appendChild(e);
+      }
+    });
+    return el;
+  }
+
+  if (!sec.items || !sec.items.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = '暂无数据';
+    el.appendChild(e);
+    return el;
+  }
+
+  el.appendChild(buildTable(spec, sec.items));
   return el;
 }
 
