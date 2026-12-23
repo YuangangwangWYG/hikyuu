@@ -70,6 +70,8 @@ SESSION_TTL_SECONDS = 7 * 24 * 3600     # 7 天
 SECTIONS = [
     ('alerts', '全市场异动', 'realtime/realtime_monitor', 20,
      '放量 + 资金 + 涨幅同时满足'),
+    ('surge', '急拉榜', 'surge/surge_5min_top', 20,
+     '近 5 分钟涨幅 TOP20'),
     ('turnover', '5 分钟量榜', 'turnover/turnover_ratio_top', 20,
      '最近一根已完成 5 分钟 bar 量 ÷ 昨日全天量'),
     ('flow', '资金流入', 'flow/flow_inflow_top', 20,
@@ -279,6 +281,24 @@ def build_section(kind, title, prefix, limit, subtitle):
             'vr': fnum(r.get('量比(分时口径)')),
             'net': fnum(r.get('全单净额(万)')),
             'amount': fnum(r.get('成交额(亿)')),
+            'flags': [],
+        } for i, r in enumerate(rows[:limit], 1)]
+    elif kind == 'surge':
+        items = [{
+            'rank': i,
+            'code': r.get('代码', ''),
+            'name': r.get('名称', ''),
+            'board': r.get('板块', ''),
+            'price': fnum(r.get('现价')),
+            'base_price': fnum(r.get('基准价')),
+            'base_label': r.get('基准时刻', ''),
+            'chg5': fnum(r.get('5分钟涨幅%')),
+            'chg': fnum(r.get('当日涨幅%')),
+            'amt5': fnum(r.get('5分钟成交额(亿)')),
+            'amount': fnum(r.get('当日成交额(亿)')),
+            'turnover': fnum(r.get('换手%')),
+            'net': fnum(r.get('全单净额(万)')),
+            'net_ratio': fnum(r.get('净额占成交额%')),
             'flags': [],
         } for i, r in enumerate(rows[:limit], 1)]
     elif kind == 'turnover':

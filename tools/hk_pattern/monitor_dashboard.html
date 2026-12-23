@@ -167,6 +167,32 @@ const COLS = {
       amount: num(r.amount, 1),
     }),
   },
+  surge: {
+    cols: [
+      { k: 'rank', t: '#', cls: 'rk' },
+      { k: 'code', t: '代码', cls: 'l code' },
+      { k: 'name', t: '名称', cls: 'l nm' },
+      { k: 'chg5', t: '5分涨幅%', f: v => signed(v, 2), color: r => cls(r.chg5), hi: true },
+      { k: 'base_price', t: '5分前价', f: v => num(v, 2) },
+      { k: 'price', t: '现价', f: v => num(v, 2) },
+      { k: 'chg', t: '当日%', f: v => signed(v, 2), color: r => cls(r.chg) },
+      { k: 'amt5', t: '5分额(亿)', f: v => num(v, 2) },
+      { k: 'turnover', t: '换手%', f: v => num(v, 1) },
+      { k: 'net', t: '净额(亿)', f: money, color: r => cls(r.net) },
+    ],
+    cell: r => ({
+      rank: r.rank,
+      code: r.code,
+      name: esc(r.name),
+      chg5: signed(r.chg5, 2),
+      base_price: num(r.base_price, 2),
+      price: num(r.price, 2),
+      chg: signed(r.chg, 2),
+      amt5: num(r.amt5, 2),
+      turnover: num(r.turnover, 1),
+      net: money(r.net),
+    }),
+  },
   turnover: {
     cols: [
       { k: 'rank', t: '#', cls: 'rk' },

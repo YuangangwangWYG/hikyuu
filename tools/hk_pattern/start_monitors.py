@@ -33,6 +33,11 @@ MONITORS = [
       '--csv-dir', os.path.join(MS, 'realtime'),
       '--html-dir', os.path.join(MS, 'realtime_html')],
      'realtime/realtime.log'),
+    ('surge_5min_top',
+     ['surge_5min_top.py', '--interval', '30', '--top', '20', '--notify',
+      '--session-only', '--push-dir', PUSH,
+      '--snapshot-dir', os.path.join(MS, 'surge')],
+     'surge/surge.log'),
     ('turnover_ratio_top',
      ['turnover_ratio_top.py', '--interval', '300', '--top', '20', '--notify',
       '--session-only', '--push-dir', PUSH, '--alert-db', DB,
@@ -105,7 +110,7 @@ def start_notify_panel():
 
 
 def main():
-    for d in ('realtime', 'realtime_html', 'turnover', 'turnover_html', 'flow',
+    for d in ('realtime', 'realtime_html', 'surge', 'turnover', 'turnover_html', 'flow',
               'flow_html', 'vr_four', 'vr_four_html', 'sector', 'digest',
               'push_logs'):
         os.makedirs(os.path.join(MS, d), exist_ok=True)
