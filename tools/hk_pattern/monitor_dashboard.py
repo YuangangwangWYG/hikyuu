@@ -43,6 +43,7 @@ import hmac
 import json
 import os
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -95,6 +96,9 @@ PAGE_DESC = {
     'flow': '全市场主力资金净流入排行',
     'vr_four': '放量/昨量/换手/进度 四指标命中',
     'sector': '板块主力资金净流入与净流出',
+    'orderbook': '最新一轮五档盘口与委比（按成交额排序）',
+    'auction': '开盘集合竞价的撤单率排行',
+    'chanlun': '当日已完成的缠论背驰',
     'digest': '各路监控合并后的异动清单',
 }
 
@@ -488,6 +492,12 @@ def collect_one(kind):
             return build_section(*s)
     if kind == 'digest':
         return build_digest()
+    if kind == 'orderbook':
+        return build_orderbook()
+    if kind == 'auction':
+        return build_auction()
+    if kind == 'chanlun':
+        return build_chanlun()
     return None
 
 
@@ -503,6 +513,165 @@ DB_KINDS = {
     'vr_four': '量能四指标',
     'sector': '板块资金',
 }
+
+# 独立数据库的数据源（不走时序库，直接查各自的库）
+ORDERBOOK_DB = os.path.join(SNAP_DIR, 'orderbook.db')
+CHANLUN_DB = os.path.join(SNAP_DIR, 'chanlun.db')
+
+
+def _query_db(db_path, sql, args=()):
+    """查独立数据库（每次开短连接，见 board_store 的说明）。"""
+    if not os.path.exists(db_path):
+        return []
+    try:
+        c = sqlite3.connect(db_path, timeout=15)
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA busy_timeout=15000')
+        try:
+            return [dict(r) for r in c.execute(sql, args).fetchall()]
+        finally:
+            c.close()
+    except Exception:
+        return []
+
+
+def build_orderbook(limit=20):
+    """盘口数据：最新一轮的五档盘口快照。
+
+    按<b>成交额</b>排序：成交额大的票盘口数据才有参考价值，
+    而按卖一量排会让 ST / 停牌股霸榜（它们买盘全 0、卖一挂着几百万手，
+    委比恒为 -100%，占了前 12 名却毫无信息量）。
+
+    <b>取最新一轮</b>时直接按 ts 取，不用「每只票的 max(ts)」自连接：
+    后者要在 500 万行上做 group by，实测 6.8 秒，
+    而前端 15 秒轮询一次会拖垮整个看板。
+    """
+    rows = _query_db(ORDERBOOK_DB, """
+        select d.* from depth_snapshot d
+        where d.ts = (select max(ts) from depth_snapshot
+                      where trade_date = (select max(trade_date) from depth_snapshot))
+        order by d.amount desc
+        limit ?""", (limit,))
+    items = []
+    for r in rows:
+        bid = sum(r.get('bid%d_vol' % i) or 0 for i in range(1, 6))
+        ask = sum(r.get('ask%d_vol' % i) or 0 for i in range(1, 6))
+        total = bid + ask
+        items.append({
+            'rank': len(items) + 1,
+            'code': r.get('code', ''),
+            'name': r.get('name', ''),
+            'board': r.get('board', ''),
+            'price': r.get('price'),
+            'chg': r.get('chg'),
+            'turnover': r.get('turnover'),
+            'amount': r.get('amount'),
+            'bid_vol': bid,
+            'ask_vol': ask,
+            # 委比 = (买盘 - 卖盘) / (买盘 + 卖盘) × 100
+            'bid_ratio': round((bid - ask) / total * 100, 2) if total else None,
+            'ts': r.get('ts', ''),
+            'flags': [],
+        })
+    ts = items[0]['ts'] if items else ''
+    return {
+        'kind': 'orderbook',
+        'title': '盘口快照',
+        'subtitle': '最新一轮五档盘口（按成交额排序）',
+        'count': len(items),
+        'snapshot_time': ts,
+        'items': items,
+    }
+
+
+def build_auction(limit=20):
+    """集合竞价：当日 09:15~09:25 的撤单率排行。
+
+    撤单率 = (9:25 竞价量 - 9:20 竞价量) / 9:20 竞价量，
+    撤单率极端 = 竞价阶段挂单被大量撤走，开盘往往有剧烈波动。
+    """
+    rows = _query_db(ORDERBOOK_DB, """
+        select * from auction_summary
+        where trade_date = (select max(trade_date) from auction_summary)
+          and withdraw_pct is not null
+        order by abs(withdraw_pct) desc
+        limit ?""", (limit,))
+    items = []
+    for r in rows:
+        items.append({
+            'rank': len(items) + 1,
+            'code': r.get('code', ''),
+            'name': r.get('name', ''),
+            'board': '',
+            'price': r.get('price_0925'),
+            'chg': r.get('chg_0925'),
+            'turnover': None,
+            'amount': None,
+            'net': None,
+            'withdraw_pct': r.get('withdraw_pct'),
+            'vol_0915': r.get('vol_0915'),
+            'vol_0920': r.get('vol_0920'),
+            'vol_0925': r.get('vol_0925'),
+            'price_0915': r.get('price_0915'),
+            'price_0920': r.get('price_0920'),
+            'tick_count': r.get('tick_count'),
+            'ts': r.get('ts', ''),
+            'flags': [],
+        })
+    ts = items[0]['ts'] if items else ''
+    return {
+        'kind': 'auction',
+        'title': '集合竞价',
+        'subtitle': '当日 09:15~09:25 撤单率排行',
+        'count': len(items),
+        'snapshot_time': ts,
+        'items': items,
+    }
+
+
+def build_chanlun(limit=20):
+    """缠论背驰：当日命中的标的。
+
+    只取 completed_divergence 非空的（已完成的背驰），
+    按时段分列，让「哪个周期出现背驰」一眼可见。
+    """
+    rows = _query_db(CHANLUN_DB, """
+        select s.* from chanlun_scan s
+        join (select code, period, max(ts) as ts from chanlun_scan
+              where trade_date = (select max(trade_date) from chanlun_scan)
+              group by code, period) m
+          on m.code = s.code and m.period = s.period and m.ts = s.ts
+        where s.trade_date = (select max(trade_date) from chanlun_scan)
+          and s.completed_divergence is not null
+        order by s.bi_pct desc
+        limit ?""", (limit,))
+    items = []
+    for r in rows:
+        items.append({
+            'rank': len(items) + 1,
+            'code': r.get('code', ''),
+            'name': r.get('name', ''),
+            'board': r.get('period', ''),
+            'price': r.get('close'),
+            'chg': r.get('chg'),
+            'turnover': r.get('turnover'),
+            'amount': r.get('amount'),
+            'net': r.get('net'),
+            'bi_pct': r.get('bi_pct'),
+            'divergence': r.get('completed_divergence', ''),
+            'bi_dir': r.get('bi_dir', ''),
+            'ts': r.get('ts', ''),
+            'flags': [r.get('period', '')],
+        })
+    ts = items[0]['ts'] if items else ''
+    return {
+        'kind': 'chanlun',
+        'title': '缠论背驰',
+        'subtitle': '当日已完成的背驰（按笔涨幅排序）',
+        'count': len(items),
+        'snapshot_time': ts,
+        'items': items,
+    }
 
 
 def _row_payload(r):
@@ -628,10 +797,14 @@ def build_section_db(store, kind, limit=20, rounds=6):
 
 
 def collect_db(store, rounds=6):
-    """从时序库取全部榜单（主页与总览用）。"""
+    """取全部区域的数据（主页与总览用）。"""
     sections = []
     for kind in DB_KINDS:
         sections.append(build_section_db(store, kind, rounds=rounds))
+    # 独立数据库的三个源（盘口 / 集合竞价 / 缠论），不走时序库
+    sections.append(build_orderbook())
+    sections.append(build_auction())
+    sections.append(build_chanlun())
     # 异动汇总是各路榜单的合并结果，不在时序库里（它由 alert_digest 落 txt）
     sections.append(build_digest())
     return {
@@ -641,9 +814,15 @@ def collect_db(store, rounds=6):
 
 
 def collect_one_db(store, kind, rounds=6):
-    """从时序库取单个榜单（独立页面用）。"""
+    """取单个区域的数据（独立页面用）。"""
     if kind == 'digest':
         return build_digest()
+    if kind == 'orderbook':
+        return build_orderbook()
+    if kind == 'auction':
+        return build_auction()
+    if kind == 'chanlun':
+        return build_chanlun()
     if kind not in DB_KINDS:
         return None
     return build_section_db(store, kind, rounds=rounds)
@@ -653,6 +832,18 @@ def section_catalog():
     """主页用的目录：每个监控的种类、名称、简介与独立页地址。"""
     out = []
     for kind, title, _prefix, _limit, subtitle in SECTIONS:
+        out.append({
+            'kind': kind,
+            'title': title,
+            'subtitle': subtitle,
+            'desc': PAGE_DESC.get(kind, ''),
+            'url': '/m/%s' % kind,
+        })
+    # 独立数据库的三个源
+    for kind, title, subtitle in (
+            ('orderbook', '盘口快照', '最新一轮五档盘口（按成交额排序）'),
+            ('auction', '集合竞价', '当日 09:15~09:25 撤单率排行'),
+            ('chanlun', '缠论背驰', '当日已完成的背驰（按笔涨幅排序）')):
         out.append({
             'kind': kind,
             'title': title,

@@ -597,9 +597,10 @@ def cmd_serve(args):
                         #           n_intraday, periods, ratios, close, chg)
                         lines.append('%s %s 共振%s周期 %s'
                                      % (r[1], r[2] or '', r[4], r[6]))
-                notify('缠论背驰 %d 条' % len(picked),
-                       datetime.now().strftime('%H:%M:%S'),
-                       '\n'.join(lines))
+                if not args.no_notify:
+                    notify('缠论背驰 %d 条' % len(picked),
+                           datetime.now().strftime('%H:%M:%S'),
+                           '\n'.join(lines))
                 print('[%s] 新信号 %d 条（共振 %d / 背驰 %d），推送 %d 条'
                       % (datetime.now().strftime('%H:%M:%S'), len(fresh),
                          len(res_first), len(div_rest), len(picked)))
@@ -651,6 +652,8 @@ def main():
     ap.add_argument('--res-threshold', type=int, default=2,
                     help='日内周期簇内同向背驰的最小周期数')
     ap.add_argument('--max-push', type=int, default=8, help='每轮最多推送条数')
+    ap.add_argument('--no-notify', action='store_true',
+                    help='不弹 macOS 通知（提醒改到网页上看）')
     ap.add_argument('--interval', type=int, default=300)
     ap.add_argument('--fired-state', default='/tmp/hk_chanlun_fired.json')
     args = ap.parse_args()

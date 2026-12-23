@@ -112,6 +112,9 @@ const META = {
   flow: { ic: '💰', key: 'net', fmt: money },
   vr_four: { ic: '🎯', key: 'hit', fmt: v => num(v, 0) },
   sector: { ic: '🏛', key: 'net', fmt: money },
+  orderbook: { ic: '📖', key: 'bid_ratio', fmt: v => signed(v, 1) },
+  auction: { ic: '⏱', key: 'withdraw_pct', fmt: v => signed(v, 1) },
+  chanlun: { ic: '🌀', key: 'bi_pct', fmt: v => signed(v, 1) },
   digest: { ic: '📋', key: null },
 };
 
@@ -140,7 +143,7 @@ async function load() {
       const preview = top.map(r => {
         const v = m.key ? r[m.key] : null;
         // 涨跌幅类用红绿上色；其余用中性色
-        const color = (m.key === 'chg' || m.key === 'chg5')
+        const color = (m.key === 'chg' || m.key === 'chg5' || m.key === 'bi_pct')
           ? ' style="color:' + (Number(v) >= 0 ? '#f85149' : '#3fb950') + '"' : '';
         const txt = m.key ? (m.fmt ? m.fmt(v) : num(v, 2)) : '';
         return '<span' + color + '>' + esc(r.code || r.name || '') +

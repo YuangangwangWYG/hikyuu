@@ -313,6 +313,17 @@ def main():
         else:
             payload = '榜单无新进榜标的（与上一轮相同）'
 
+        # 落盘与推送解耦：网页的「异动汇总」读的就是这个文件，
+        # 所以落盘不能挂在 --notify 分支下（提醒全关时清单仍要持续更新）。
+        plain_text = text.replace(MARK_BLACK, '').replace(MARK_RED, '')
+        if args.out_dir:
+            p = os.path.join(
+                args.out_dir,
+                'alert_digest_%s.txt'
+                % datetime.now().strftime('%Y%m%d_%H%M%S'))
+            write_digest(p, '%s\n\n%s' % (payload, plain_text))
+            print('完整清单已写入 %s' % p)
+
         if args.notify:
             summary = build_summary(collected)
             # 汇总推送去重：各路榜单都没变化时不再重复推送完整清单
@@ -327,15 +338,6 @@ def main():
             else:
                 pushed_sigs.add(sig)
                 mr.save_push_signatures(sig_path, pushed_sigs, today=sig_date)
-                # 落盘/弹窗用无标记版本：控制字符会污染可读文本
-                plain_text = text.replace(MARK_BLACK, '').replace(MARK_RED, '')
-                if args.out_dir:
-                    p = os.path.join(
-                        args.out_dir,
-                        'alert_digest_%s.txt'
-                        % datetime.now().strftime('%Y%m%d_%H%M%S'))
-                    write_digest(p, '%s\n\n%s' % (payload, plain_text))
-                    print('完整清单已写入 %s' % p)
                 # 面板正文给完整清单（摘要只够一行，看不到各路榜单）
                 notify('异动清单 %d 路 · 新进 %d 只' % (len(collected), len(fresh)),
                        datetime.now().strftime('%H:%M:%S'),

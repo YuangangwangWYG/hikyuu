@@ -46,6 +46,7 @@ cat > "$AGENTS/$LABEL.plist" <<EOF
         <string>300</string>
         <string>--periods</string>
         <string>5m,15m,m30,m60,day</string>
+        <string>--no-notify</string>
     </array>
     <key>WorkingDirectory</key>
     <string>$BASE</string>
@@ -71,6 +72,7 @@ EOF
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$AGENTS/$LABEL.plist"
 echo "已注册 $LABEL（每 300 秒一轮，5m/15m/m30/m60/day 五周期）"
+echo "提醒只在网页上看（--no-notify），不弹 macOS 通知"
 echo
 echo "数据库：$BASE/monitor_snapshots/chanlun.db"
 echo "日志：  $LOG"
