@@ -56,6 +56,7 @@ if BASE not in sys.path:
 
 SNAP_DIR = '/Users/whyszsy/hikyuu/monitor_snapshots'
 HTML_PATH = os.path.join(BASE, 'monitor_dashboard.html')
+HOME_PATH = os.path.join(BASE, 'monitor_home.html')
 DEFAULT_AUTH_FILE = os.path.expanduser('~/.hikyuu/dashboard_auth.json')
 
 # 认证失败锁定：同一 IP 连续错 N 次后锁 M 秒
@@ -66,7 +67,8 @@ AUTH_LOCK_SECONDS = 300
 SESSION_COOKIE = 'hk_dash_auth'
 SESSION_TTL_SECONDS = 7 * 24 * 3600     # 7 天
 
-# 各区域 → (中文名, 快照目录, 展示行数, 副标题)
+# 各区域 → (种类, 中文名, 快照目录, 展示行数, 副标题)
+# 种类同时用作独立页面的路径片段：/m/<种类>
 SECTIONS = [
     ('alerts', '全市场异动', 'realtime/realtime_monitor', 20,
      '放量 + 资金 + 涨幅同时满足'),
@@ -81,6 +83,17 @@ SECTIONS = [
     ('sector', '板块资金', 'sector/sector_flow_top', 30,
      '板块主力净流入 / 净流出'),
 ]
+
+# 独立页面的补充说明（主页卡片上显示的一句话）
+PAGE_DESC = {
+    'alerts': '放量、主力资金与涨幅同时满足的异动股',
+    'surge': '刚刚这 5 分钟谁在猛拉',
+    'turnover': '单根 5 分钟 bar 干掉了昨天多少量',
+    'flow': '全市场主力资金净流入排行',
+    'vr_four': '放量/昨量/换手/进度 四指标命中',
+    'sector': '板块主力资金净流入与净流出',
+    'digest': '各路监控合并后的异动清单',
+}
 
 
 def latest_csv(prefix):
@@ -462,13 +475,47 @@ def collect():
     }
 
 
-def read_html(refresh=15):
-    """读看板页面（每次请求都重读，便于改完刷新即生效）。
+def collect_one(kind):
+    """只取一个区域的数据（独立页面用）。
+
+    kind 为区域种类（alerts / surge / ...）或 digest。
+    """
+    for s in SECTIONS:
+        if s[0] == kind:
+            return build_section(*s)
+    if kind == 'digest':
+        return build_digest()
+    return None
+
+
+def section_catalog():
+    """主页用的目录：每个监控的种类、名称、简介与独立页地址。"""
+    out = []
+    for kind, title, _prefix, _limit, subtitle in SECTIONS:
+        out.append({
+            'kind': kind,
+            'title': title,
+            'subtitle': subtitle,
+            'desc': PAGE_DESC.get(kind, ''),
+            'url': '/m/%s' % kind,
+        })
+    out.append({
+        'kind': 'digest',
+        'title': '异动汇总',
+        'subtitle': '各路监控的跨路合并清单',
+        'desc': PAGE_DESC.get('digest', ''),
+        'url': '/m/digest',
+    })
+    return out
+
+
+def read_html(refresh=15, path=HTML_PATH):
+    """读页面（每次请求都重读，便于改完刷新即生效）。
 
     把 --refresh 写进页面，前端用它作为默认轮询间隔，
     这样命令行改一次间隔，页面上的默认值也跟着变。
     """
-    with open(HTML_PATH, encoding='utf-8') as f:
+    with open(path, encoding='utf-8') as f:
         html = f.read()
     html = html.replace('__DEFAULT_REFRESH__', str(refresh))
     return html
@@ -608,13 +655,48 @@ class Handler(BaseHTTPRequestHandler):
             self._unauthorized(msg)
             return
 
-        if path in ('/', '/index.html'):
+        if path in ('/', '/index.html', '/m'):
+            self._send(200, read_html(DEFAULT_REFRESH, HOME_PATH),
+                       'text/html; charset=utf-8')
+        elif path.startswith('/m/'):
+            # 独立监控页：/m/<种类>
+            kind = path[3:].strip('/')
+            if collect_one(kind) is None:
+                self._send(404, 'not found', 'text/plain; charset=utf-8')
+                return
             self._send(200, read_html(DEFAULT_REFRESH), 'text/html; charset=utf-8')
         elif path == '/api/data':
             REQ_COUNT['data'] += 1
             try:
                 self._send(200, json.dumps(collect(), ensure_ascii=False),
                            'application/json; charset=utf-8')
+            except Exception as e:
+                self._send(500, json.dumps({'error': str(e)}, ensure_ascii=False),
+                           'application/json; charset=utf-8')
+        elif path.startswith('/api/section/'):
+            # 单个区域的数据（独立页面轮询用）
+            kind = path[len('/api/section/'):].strip('/')
+            sec = collect_one(kind)
+            if sec is None:
+                self._send(404, json.dumps({'error': 'unknown section'}),
+                           'application/json; charset=utf-8')
+                return
+            REQ_COUNT['data'] += 1
+            try:
+                self._send(200, json.dumps({
+                    'server_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                    'section': sec,
+                }, ensure_ascii=False), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send(500, json.dumps({'error': str(e)}, ensure_ascii=False),
+                           'application/json; charset=utf-8')
+        elif path == '/api/catalog':
+            # 主页的监控目录
+            try:
+                self._send(200, json.dumps({
+                    'server_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                    'sections': section_catalog(),
+                }, ensure_ascii=False), 'application/json; charset=utf-8')
             except Exception as e:
                 self._send(500, json.dumps({'error': str(e)}, ensure_ascii=False),
                            'application/json; charset=utf-8')
@@ -665,6 +747,9 @@ def main():
 
     if not os.path.exists(HTML_PATH):
         print('看板页面不存在：%s' % HTML_PATH)
+        sys.exit(1)
+    if not os.path.exists(HOME_PATH):
+        print('主页文件不存在：%s' % HOME_PATH)
         sys.exit(1)
 
     # 启动前自检：能否读到快照

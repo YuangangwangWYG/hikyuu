@@ -19,6 +19,9 @@ header{
   padding:10px 18px;background:#161b22;border-bottom:1px solid #30363d;
 }
 header h1{font-size:15px;margin:0;font-weight:600;color:#e6edf3;letter-spacing:.3px}
+.back{font-size:12px;color:#8b949e;text-decoration:none;border:1px solid #30363d;
+  background:#21262d;border-radius:6px;padding:4px 9px;white-space:nowrap}
+.back:hover{color:#c9d1d9;background:#30363d;border-color:#484f58}
 .hstat{display:flex;align-items:center;gap:6px;font-size:12px;color:#8b949e}
 .hstat b{color:#c9d1d9;font-weight:600;font-variant-numeric:tabular-nums}
 #dot{width:8px;height:8px;border-radius:50%;background:#3fb950;
@@ -34,6 +37,10 @@ select:hover,button:hover{background:#30363d;border-color:#484f58}
 /* ── 栅格 ─────────────────────────────── */
 main{padding:14px 18px 40px;display:grid;
   grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:14px;align-items:start}
+/* 单监控页只有一个区域，占满整行 */
+body.single main{grid-template-columns:1fr}
+body.single .tw{max-height:none}
+body.single section{max-width:none}
 section{
   background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden;
   display:flex;flex-direction:column;
@@ -88,7 +95,8 @@ footer{padding:10px 18px 24px;color:#484f58;font-size:11px;text-align:center}
 </head>
 <body>
 <header>
-  <h1>盘中监控看板</h1>
+  <a class="back" href="/" title="返回主页">‹ 主页</a>
+  <h1 id="ttl">盘中监控看板</h1>
   <div class="hstat"><span id="dot"></span><span>服务器时间 <b id="stime">--:--:--</b></span></div>
   <div class="hstat">刷新间隔 <b id="ival">15</b> 秒</div>
   <div class="hstat">数据时点 <b id="dtime">--</b></div>
@@ -379,24 +387,37 @@ function render(data) {
   const main = $('#main');
   main.innerHTML = '';
   let newest = '';
-  data.sections.forEach(sec => {
+  // 单页模式：数据里只有一个区域
+  const secs = data.section ? [data.section] : data.sections;
+  secs.forEach(sec => {
     main.appendChild(renderSection(sec));
     if (sec.snapshot_time && (!newest || sec.snapshot_time > newest)) {
       newest = sec.snapshot_time;
     }
   });
   $('#dtime').textContent = newest ? newest.slice(5, 16) : '-';
+  // 单页模式把标题换成该监控的名字
+  if (secs.length === 1 && secs[0].title) {
+    $('#ttl').textContent = secs[0].title;
+    document.title = secs[0].title + ' · 盘中监控';
+  }
 }
 
 // ── 轮询 ──────────────────────────────────
 let timer = null;
 let inFlight = false;
 
+// 单页模式下只取自己那一个区域，省掉全量聚合
+const SINGLE = location.pathname.startsWith('/m/');
+const KIND = SINGLE ? location.pathname.slice(3).replace(/\/$/, '') : '';
+const DATA_URL = SINGLE ? '/api/section/' + encodeURIComponent(KIND) : '/api/data';
+if (SINGLE) document.body.classList.add('single');
+
 async function load() {
   if (inFlight) return;
   inFlight = true;
   try {
-    const r = await fetch('/api/data', { cache: 'no-store' });
+    const r = await fetch(DATA_URL, { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     render(data);

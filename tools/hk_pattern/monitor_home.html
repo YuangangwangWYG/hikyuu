@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盘中监控 · 主页</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+  background:#0d1117;color:#c9d1d9;
+  -webkit-font-smoothing:antialiased;
+}
+/* ── 顶栏 ─────────────────────────────── */
+header{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+  padding:14px 20px;background:#161b22;border-bottom:1px solid #30363d;
+}
+header h1{font-size:17px;margin:0;font-weight:600;color:#e6edf3;letter-spacing:.3px}
+.hstat{display:flex;align-items:center;gap:6px;font-size:12px;color:#8b949e}
+.hstat b{color:#c9d1d9;font-weight:600;font-variant-numeric:tabular-nums}
+#dot{width:8px;height:8px;border-radius:50%;background:#3fb950;
+  box-shadow:0 0 0 3px rgba(63,185,80,.15);transition:background .2s}
+#dot.err{background:#f85149;box-shadow:0 0 0 3px rgba(248,81,73,.15)}
+.spacer{flex:1}
+button{
+  font:12px/1.4 inherit;color:#c9d1d9;background:#21262d;
+  border:1px solid #30363d;border-radius:6px;padding:4px 9px;cursor:pointer;
+}
+button:hover{background:#30363d;border-color:#484f58}
+/* ── 卡片栅格 ─────────────────────────── */
+main{padding:22px 20px 40px;max-width:1180px;margin:0 auto}
+.intro{color:#8b949e;font-size:13px;margin:0 0 18px}
+.grid{display:grid;gap:13px;
+  grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+a.card{
+  display:block;text-decoration:none;color:inherit;
+  background:#161b22;border:1px solid #30363d;border-radius:9px;
+  padding:15px 17px;transition:border-color .15s,transform .15s,background .15s;
+}
+a.card:hover{border-color:#58a6ff;background:#1c2128;transform:translateY(-1px)}
+.card h2{font-size:14px;margin:0 0 5px;color:#e6edf3;font-weight:600;
+  display:flex;align-items:center;gap:7px}
+.card h2 .ic{font-size:15px;line-height:1}
+.card p{margin:0 0 9px;font-size:12px;color:#8b949e;line-height:1.5}
+.card .meta{display:flex;align-items:center;gap:10px;font-size:11px;color:#6e7681}
+.card .cnt{font-variant-numeric:tabular-nums;color:#8b949e;
+  background:#21262d;border:1px solid #30363d;border-radius:10px;padding:1px 8px}
+.card .go{color:#58a6ff}
+.card .time{font-variant-numeric:tabular-nums}
+.empty{padding:40px 20px;text-align:center;color:#6e7681;font-size:13px}
+footer{padding:10px 20px 26px;color:#484f58;font-size:11px;text-align:center}
+@media (max-width:520px){
+  main{padding:16px 14px 30px}
+  .grid{grid-template-columns:1fr}
+  header{padding:12px 14px;gap:10px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>盘中监控</h1>
+  <div class="hstat"><span id="dot"></span><span>服务器时间 <b id="stime">--:--:--</b></span></div>
+  <div class="spacer"></div>
+  <button id="btn">刷新</button>
+</header>
+<main>
+  <p class="intro">各路盘中监控的实时榜单，点进任意一项查看该监控的完整数据（每个页面独立刷新）。</p>
+  <div class="grid" id="grid"><div class="empty">加载中…</div></div>
+</main>
+<footer>数据源：各监控落盘的时间戳快照 CSV ｜ 本页仅作监控展示，不构成投资建议</footer>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function signed(v, d = 2) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (isNaN(n)) return '-';
+  return (n >= 0 ? '+' : '') + n.toFixed(d);
+}
+function num(v, d = 1) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return isNaN(n) ? '-' : n.toFixed(d);
+}
+function cls(v) {
+  if (v === null || v === undefined || v === '') return 'flat';
+  const n = Number(v);
+  if (isNaN(n) || n === 0) return 'flat';
+  return n > 0 ? 'pos' : 'neg';
+}
+// 金额：万 → 亿
+function money(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return isNaN(n) ? '-' : (n / 10000).toFixed(2);
+}
+
+// 每个监控的图标与主指标（用于卡片上的预览数值）
+// 注意单位不统一：个股类的 net 是「万」，板块类的 net 已经是「亿」
+const META = {
+  alerts: { ic: '⚡', key: 'chg', fmt: v => signed(v, 2) },
+  surge: { ic: '🚀', key: 'chg5', fmt: v => signed(v, 2) },
+  turnover: { ic: '📊', key: 'bar_ratio', fmt: v => num(v, 1) },
+  flow: { ic: '💰', key: 'net', fmt: money },
+  vr_four: { ic: '🎯', key: 'hit', fmt: v => num(v, 0) },
+  sector: { ic: '🏛', key: 'net', fmt: v => signed(v, 2) },
+  digest: { ic: '📋', key: null },
+};
+
+async function load() {
+  try {
+    const [cat, data] = await Promise.all([
+      fetch('/api/catalog', { cache: 'no-store' }).then(r => r.json()),
+      fetch('/api/data', { cache: 'no-store' }).then(r => r.json()),
+    ]);
+    $('#stime').textContent = (cat.server_time || '').slice(11);
+    // 按目录顺序取出每个区域的数据
+    const byKind = {};
+    (data.sections || []).forEach(s => { byKind[s.kind] = s; });
+
+    const grid = $('#grid');
+    grid.innerHTML = '';
+    let any = false;
+    cat.sections.forEach(c => {
+      any = true;
+      const sec = byKind[c.kind] || { items: [], count: 0 };
+      const m = META[c.kind] || { ic: '📄', head: '', key: null };
+      const a = document.createElement('a');
+      a.className = 'card';
+      a.href = c.url;
+      const top = (sec.items || []).filter(x => !x.group).slice(0, 3);
+      const preview = top.map(r => {
+        const v = m.key ? r[m.key] : null;
+        // 涨跌幅类用红绿上色；其余用中性色
+        const color = (m.key === 'chg' || m.key === 'chg5')
+          ? ' style="color:' + (Number(v) >= 0 ? '#f85149' : '#3fb950') + '"' : '';
+        const txt = m.key ? (m.fmt ? m.fmt(v) : num(v, 2)) : '';
+        return '<span' + color + '>' + esc(r.code || r.name || '') +
+          (txt ? ' ' + esc(txt) : '') + '</span>';
+      }).join('　');
+      a.innerHTML =
+        '<h2><span class="ic">' + m.ic + '</span>' + esc(c.title) + '</h2>' +
+        '<p>' + esc(c.desc || c.subtitle) + '</p>' +
+        '<div class="meta">' +
+          '<span class="cnt">' + (sec.count || 0) + ' 条</span>' +
+          '<span class="time">' + esc((sec.snapshot_time || '-').slice(5, 16)) + '</span>' +
+          '<span class="go">查看 ›</span>' +
+        '</div>' +
+        (preview ? '<div class="meta" style="margin-top:7px">' + preview + '</div>' : '');
+      grid.appendChild(a);
+    });
+    if (!any) {
+      grid.innerHTML = '<div class="empty">暂无监控数据</div>';
+    }
+    $('#dot').className = '';
+    $('#dot').title = '已连接';
+  } catch (e) {
+    $('#dot').className = 'err';
+    $('#dot').title = '连接失败：' + e.message;
+    const grid = $('#grid');
+    if (grid.children.length === 1) {
+      grid.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+    }
+  }
+}
+
+$('#btn').addEventListener('click', load);
+load();
+// 主页每 30 秒刷新一次卡片上的条数与时点
+setInterval(load, 30000);
+</script>
+</body>
+</html>
