@@ -68,6 +68,13 @@ MONITORS = [
      ['alert_digest.py', '--interval', '300', '--session-only',
       '--out-dir', os.path.join(MS, 'digest')],
      'digest/digest.log'),
+    # 涨停炸板：基于日线，收盘后数据才到，故每 10 分钟探一次，
+    # 数据日期变了才落库（模块内部有守卫）
+    ('zb_limitup_monitor',
+     ['zb_limitup_monitor.py', '--interval', '600', '--top', '50',
+      '--board-db', os.path.join(MS, 'boards.db'),
+      '--snapshot-dir', os.path.join(MS, 'zb')],
+     'zb/zb.log'),
 ]
 
 # 常驻通知面板已停用：所有提醒改到网页上看，不再弹 macOS 通知。
@@ -92,7 +99,7 @@ def kill_old():
 def main():
     for d in ('realtime', 'realtime_html', 'surge', 'turnover', 'turnover_html', 'flow',
               'flow_html', 'vr_four', 'vr_four_html', 'sector', 'digest',
-              'push_logs'):
+              'zb', 'push_logs'):
         os.makedirs(os.path.join(MS, d), exist_ok=True)
 
     kill_old()

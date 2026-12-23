@@ -99,6 +99,7 @@ PAGE_DESC = {
     'orderbook': '最新一轮五档盘口与委比（按成交额排序）',
     'auction': '开盘集合竞价的撤单率排行',
     'chanlun': '当日已完成的缠论背驰',
+    'zb': '当日涨停炸板清单',
     'digest': '各路监控合并后的异动清单',
 }
 
@@ -486,6 +487,9 @@ def collect_one(kind):
     """只取一个区域的数据（独立页面用）。
 
     kind 为区域种类（alerts / surge / ...）或 digest。
+
+    <b>只覆盖有 CSV 快照的源</b>：时序库里的榜单（如炸板）走
+    collect_one_db。两者由路由择一调用。
     """
     for s in SECTIONS:
         if s[0] == kind:
@@ -512,6 +516,7 @@ DB_KINDS = {
     'flow': '资金流入',
     'vr_four': '量能四指标',
     'sector': '板块资金',
+    'zb': '涨停炸板',
 }
 
 # 独立数据库的数据源（不走时序库，直接查各自的库）
@@ -750,6 +755,13 @@ def _row_payload(r):
     # 板块榜没有「代码」，用板块名作标识；领涨股单独取
     out['leader'] = g('leader', '领涨股') or ''
     out['leader_chg'] = fnum(g('leader_chg', '领涨股涨幅%'))
+    # 炸板榜：距涨停多少、涨停价、最高价
+    out['broke_pct'] = fnum(g('broke_pct', '距涨停%'))
+    out['limit_price'] = fnum(g('limit_price', '涨停价'))
+    out['limit_pct'] = fnum(g('limit_pct'))
+    out['high'] = fnum(g('high', '最高价'))
+    out['low'] = fnum(g('low', '最低价'))
+    out['prev_close'] = fnum(g('prev_close', '昨收'))
     return out
 
 
@@ -843,6 +855,17 @@ def section_catalog():
             'kind': kind,
             'title': title,
             'subtitle': subtitle,
+            'desc': PAGE_DESC.get(kind, ''),
+            'url': '/m/%s' % kind,
+        })
+    # 只在时序库里、不在 SECTIONS 里的榜单（如涨停炸板）
+    for kind, title in DB_KINDS.items():
+        if any(s[0] == kind for s in SECTIONS):
+            continue
+        out.append({
+            'kind': kind,
+            'title': title,
+            'subtitle': PAGE_DESC.get(kind, ''),
             'desc': PAGE_DESC.get(kind, ''),
             'url': '/m/%s' % kind,
         })
@@ -1022,7 +1045,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith('/m/'):
             # 独立监控页：/m/<种类>
             kind = path[3:].strip('/')
-            if collect_one(kind) is None:
+            # 用时序库版判定（有库优先），它认全部的榜单种类；
+            # 纯 CSV 版只覆盖 SECTIONS 里那几个，炸板等只在时序库里的会 404
+            known = (collect_one_db(self.store, kind) if self.store
+                     else collect_one(kind))
+            if known is None:
                 self._send(404, 'not found', 'text/plain; charset=utf-8')
                 return
             self._send(200, read_html(DEFAULT_REFRESH), 'text/html; charset=utf-8')
