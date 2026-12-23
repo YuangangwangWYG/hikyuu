@@ -632,8 +632,11 @@ def build_auction(limit=20):
 def build_chanlun(limit=20):
     """缠论背驰：当日命中的标的。
 
-    只取 completed_divergence 非空的（已完成的背驰），
-    按时段分列，让「哪个周期出现背驰」一眼可见。
+    只取<b>真正完成</b>的背驰：
+      · completed_divergence 非空<b>且不为 '-'</b> —— '-' 表示本周期没识别出背驰，
+        缠论监控自己写库时用 '-' 占位，SQL 的 IS NOT NULL 判断不了。
+      · 力度比（@ 后的数）必须 &gt; 0 —— '@0.00' 是退化值，
+        力度比为 0 等于没有背驰力度，不该上榜。
     """
     rows = _query_db(CHANLUN_DB, """
         select s.* from chanlun_scan s
@@ -643,6 +646,8 @@ def build_chanlun(limit=20):
           on m.code = s.code and m.period = s.period and m.ts = s.ts
         where s.trade_date = (select max(trade_date) from chanlun_scan)
           and s.completed_divergence is not null
+          and s.completed_divergence <> '-'
+          and cast(substr(s.completed_divergence, instr(s.completed_divergence, '@') + 1) as real) > 0
         order by s.bi_pct desc
         limit ?""", (limit,))
     items = []
@@ -721,7 +726,7 @@ def _row_payload(r):
         'chg': fnum(g('chg', '涨跌幅%', '当日涨幅%')),
         'turnover': fnum(g('turnover', '换手%', '换手率%')),
         # 金额一律换算成「元」，前端只管显示
-        'net': gy('net', '全单净额(万)', '主力净流入(亿)'),
+        'net': gy('net', '全单净额(元)', '全单净额(万)', '主力净流入(亿)'),
         'net_ratio': fnum(g('net_ratio', '净额占成交额%', '净流入占成交额%')),
         'amount': gy('amount', '成交额(亿)'),
         'vr': fnum(g('vr', '量比(分时口径)')),
@@ -757,6 +762,8 @@ AMOUNT_SCALE = {
     '主力净流入(亿)': 1e8,
     '成交额(亿)': 1e8,
     '5分钟成交额(亿)': 1e8,
+    # 「全单净额(元)」已是元，无需换算；列出以示明确
+    '全单净额(元)': 1.0,
 }
 
 

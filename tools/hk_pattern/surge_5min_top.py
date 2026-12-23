@@ -76,7 +76,7 @@ LOOKBACK_MIN = 5
 
 FIELDS = ['时间', '代码', '名称', '板块', '现价', '基准时刻', '基准价', '5分钟涨幅%',
           '当日涨幅%', '5分钟成交额(亿)', '当日成交额(亿)', '5分钟量占当日%',
-          '换手%', '全单净额(万)', '净额占成交额%', '量比(分时口径)']
+          '换手%', '全单净额(元)', '净额占成交额%', '量比(分时口径)']
 
 # 线程本地的 requests.Session：每线程一个连接池，避免重复建连
 _tls = threading.local()
@@ -278,8 +278,9 @@ def build_rows(snap, meta, bars=None, baseline=None, min_amount=1e6,
             price=price, chg=x['chg'], amount=amt,
             base_price=base_price, base_label=base_label, chg5=chg5,
             turnover=x['turnover'], net=x['net'] or 0,
-            # 新浪快照的净额单位是「万」，落库时统一成「元」
-            net_wan=x['net'] or 0,
+            # 新浪 netamount 的单位是「元」（与 amount 同量纲：
+            # 2640909.42 / 443989900 = 0.005948 = ratioamount），
+            # 故与其它榜单一致，直接以元落库。
             net_ratio=x['net_ratio'] or 0, xlarge_net=x['xlarge_net'] or 0,
             vr=vr, amt5=amt5))
     return rows
@@ -324,7 +325,8 @@ def write_csv(path, rows, top=20):
                 '当日成交额(亿)': round(r['amount'] / 1e8, 3),
                 '5分钟量占当日%': amt_ratio,
                 '换手%': round(r['turnover'], 3),
-                '全单净额(万)': round(r['net'], 1),
+                # 新浪 netamount 单位是「元」，列名带单位以免与其他榜单混淆
+                '全单净额(元)': round(r['net'], 1),
                 '净额占成交额%': round(r['net_ratio'], 2),
                 '量比(分时口径)': round(r['vr'], 3) if r['vr'] is not None else '',
             })
